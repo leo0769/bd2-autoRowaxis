@@ -37,3 +37,7 @@
 - `src/App.tsx`：文件选择 / 粘贴 JSON / 载入脱敏示例；概览 chips 与 +0~+5 分布；角色搜索与属性筛选；角色卡片展开显示面板、服装表（突破 ●○、潜能/技能潜能）、装备词条、刻印；导出规范化 box JSON。全程本地处理。
 - 测试：`src/box/gamekee.test.ts` 7 项通过；`tsc --noEmit` 通过；`vite build` 通过（产物 ~234KB JS）。
 - 待做：数据层 `build-dataset.mjs`（魔兽追踪者子集）、手动编辑、真实全量 `myRoleList` 回归。
+
+### Box 导入指南
+- 新增 `docs/06-box-import-guide.md`：GameKee 练度页 → F12 控制台一行取数（`myRoleList` 响应 `copy()` 到剪贴板）→ 粘贴进工具「解析下方文本」；备选 Network 面板手动复制 / curl；附常见报错与安全提醒。
+- 页面「1. 导入 box」内嵌可折叠的「怎么从 GameKee 拿到这段 JSON？」指引；README 文档表加入指南链接。

@@ -225,6 +225,39 @@ export default function App() {
           onChange={(e) => setText(e.target.value)}
           rows={3}
         />
+        <details className="guide">
+          <summary>怎么从 GameKee 拿到这段 JSON？</summary>
+          <ol>
+            <li>
+              登录 GameKee，打开自己的练度页：
+              <code>https://www.gamekee.com/user/zs/index/你的uid.html</code>
+            </li>
+            <li>
+              按 <code>F12</code> 打开控制台（Console），粘贴下面代码并回车（首次可能要先输入{' '}
+              <code>allow pasting</code>）：
+              <pre>{`(async () => {
+  const token = decodeURIComponent((document.cookie.match(/(?:^|;\\s*)userToken=([^;]+)/) || [])[1] || '');
+  const res = await fetch('/v1/protected/userBindGameUser/myRoleList', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'game-alias': 'zsca2',
+      'Lang': 'zh-cn', 'device-num': '1', 'Access-Token': token },
+    body: '{}', credentials: 'include',
+  });
+  const text = await res.text();
+  copy(text);
+  console.log('已复制 box JSON，长度', text.length);
+})();`}</pre>
+            </li>
+            <li>
+              看到「已复制 box JSON」后，把剪贴板内容粘贴到上面的文本框 → 点「解析下方文本」；或存成{' '}
+              <code>box.json</code> 后用「选择 JSON 文件」。
+            </li>
+          </ol>
+          <p className="muted small">
+            不用控制台也行：F12 → Network → 筛 Fetch/XHR → 刷新练度页 → 找 <code>myRoleList</code> → 响应右键复制。详见仓库{' '}
+            <code>docs/06-box-import-guide.md</code>。
+          </p>
+        </details>
         {error && <div className="error">解析失败：{error}</div>}
       </section>
 

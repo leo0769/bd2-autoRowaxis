@@ -16,6 +16,7 @@
 | [docs/03-data-sources.md](docs/03-data-sources.md) | 数据源笔记：GameKee 接口、模拟器数据集结构、box / 排轴 JSON schema |
 | [docs/04-roadmap.md](docs/04-roadmap.md) | 分阶段路线图与验收标准 |
 | [docs/05-decisions.md](docs/05-decisions.md) | 决策记录与待决问题 |
+| [docs/06-box-import-guide.md](docs/06-box-import-guide.md) | **Box 导入指南**：GameKee 练度页取 JSON → 导入本工具 |
 | [CHANGELOG.md](CHANGELOG.md) | 项目进展流水 |
 
 ## 快速开始（Box 导入原型）
