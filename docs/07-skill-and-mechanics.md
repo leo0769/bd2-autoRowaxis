@@ -118,3 +118,7 @@ node scripts/build-skillbook.mjs <path/to/game.json>   # → public/dataset/skil
 2. 选队从「Top5 单次伤害」改为 **角色定位组队**：主 C（最高总系数×面板）+ 拐（攻击增益/暴击/暴伤/易伤/领域/SP 充能）+ 补位；用 `skillbook.json` 的 `tags/effects` 直接驱动。
 3. 求解器动作空间加入 **辅助技能与爆发档位**；输出改为「每回合 × 出手顺序」网格中的 `技/普/爆` 标记。
 4. 接入 Boss 条件技能（连锁阈值）、站位命中与多队伍延续状态；用实机战报回归到误差 ≤ 2%。
+
+## 8. v1 落地进度（2026-12-21 更新）
+
+`src/engine/v1/` 已实现：效果结构化解析（StatBuff/EnhancedDamage/Vulnerable/Aura 领域/SkillPointBuff）、定位分队（垫队/主队/补伤）、全局 10 回合时间线多队 Beam 求解（换队 + 领域/易伤跨队保留 + 中间协同 + 辅助技能选项）。仍未接入：连锁、爆发、持续伤害、站位命中/致命伤、Boss 条件技能与阵亡、冷却缩减类效果。

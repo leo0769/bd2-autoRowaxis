@@ -1,0 +1,546 @@
+/**
+ * v1 多队排轴求解器：
+ *  - 全局 10 回合时间线（T1..T10，第 11 回合死亡时间）；
+ *  - 队伍按 1→2→3 顺序出场，只能在回合边界切到下一队（切换后旧队不再出场）；
+ *  - 1 队=垫队（领域/易伤/SP 充能），2 队=主队（主 C+队内拐），3 队=补伤；
+ *  - 支持：属性/暴击/暴伤/属性伤害/伤害增幅 增益、易伤、领域、SP 回复（普攻+1）；
+ *  - 用 Beam Search 在「是否换队 × 每回合 5 个槽位的动作选择」上求累计伤害最大。
+ */
+import type { HuntDataset } from '../../data/types';
+import { buildTeamsV1, buildUnitsV1, type SkillV1, type StatKey, type TeamPlanV1, type UnitV1 } from './model';
+import type { BoxCharacter } from '../../box/types';
+
+export interface V1Config {
+  rounds: number;
+  spStart: number;
+  spTurn: number;
+  spCap: number;
+  /** 普攻恢复 SP，缺省 1 */
+  basicSpGain?: number;
+  beamWidth?: number;
+}
+
+interface BuffInst {
+  stat: StatKey;
+  value: number;
+  remaining: number;
+}
+interface VulnInst {
+  atk: 'physical' | 'magic';
+  value: number;
+  remaining: number;
+}
+
+/** 易伤：按攻击类型各保留一条（同名/更强则刷新，不重复叠加多个来源） */
+function applyVulnList(list: VulnInst[], v: { atk: 'physical' | 'magic' | 'all'; value: number; turns: number }): VulnInst[] {
+  const affected: Array<'physical' | 'magic'> = v.atk === 'all' ? ['physical', 'magic'] : [v.atk];
+  const out = list.slice();
+  for (const a of affected) {
+    const idx = out.findIndex((x) => x.atk === a);
+    if (idx >= 0) {
+      if (v.value >= out[idx]!.value) out[idx] = { atk: a, value: v.value, remaining: v.turns };
+    } else {
+      out.push({ atk: a, value: v.value, remaining: v.turns });
+    }
+  }
+  return out;
+}
+interface DomainInst {
+  stat: StatKey;
+  value: number;
+  remaining: number;
+}
+
+export interface V1Step {
+  slot: number;
+  costumeId: number | null;
+}
+
+export interface V1PlanRound {
+  teamIdx: number;
+  switched: boolean;
+  steps: V1Step[];
+}
+
+export interface V1ActionLog {
+  slot: number;
+  unitName: string;
+  kind: 'basic' | 'skill';
+  costumeId: number | null;
+  label: string;
+  spCost: number;
+  spDelta: number;
+  damage: number;
+  /** 本动作施加/刷新的配合效果摘要（用于展示） */
+  effectSummary: string;
+}
+
+export interface V1RoundLog {
+  round: number;
+  teamIdx: number;
+  teamRole: TeamPlanV1['role'];
+  spStart: number;
+  spEnd: number;
+  actions: V1ActionLog[];
+  roundDamage: number;
+  totalDamage: number;
+}
+
+export interface V1SolveResult {
+  teams: TeamPlanV1[];
+  mainDamageType: 'physical' | 'magic';
+  mainDpsName: string;
+  rounds: V1RoundLog[];
+  totalDamage: number;
+  teamDamage: number[];
+  teamRounds: number[][]; // 每队出场的全局回合号
+  totalRounds: number;
+}
+
+interface State {
+  teamIdx: number;
+  sp: number;
+  cds: number[];
+  ally: BuffInst[][];
+  domains: DomainInst[];
+  vulns: VulnInst[];
+  damage: number;
+  plan: V1PlanRound[];
+}
+
+function offsetsOf(team: TeamPlanV1): number[] {
+  const offs: number[] = [];
+  let total = 0;
+  for (const u of team.units) {
+    offs.push(total);
+    total += u.skills.length;
+  }
+  return offs;
+}
+
+function zeroCds(team: TeamPlanV1): number[] {
+  return new Array<number>(team.units.reduce((a, u) => a + u.skills.length, 0)).fill(0);
+}
+
+function addBuff(list: BuffInst[], stat: StatKey, value: number, turns: number): BuffInst[] {
+  // 相同 stat+value 视为同名效果：刷新不叠加；不同来源（不同数值）允许叠加
+  const out = list.filter((b) => !(b.stat === stat && Math.abs(b.value - value) < 1e-9));
+  out.push({ stat, value, remaining: turns });
+  return out;
+}
+
+function sumStat(buffs: BuffInst[], domains: DomainInst[], key: StatKey): number {
+  let s = 0;
+  for (const b of buffs) if (b.stat === key) s += b.value;
+  for (const d of domains) if (d.stat === key) s += d.value;
+  return s;
+}
+
+function unitDamage(
+  unit: UnitV1,
+  skill: { coefPerHit: number; hits: number; isBasic?: boolean },
+  buffs: BuffInst[],
+  domains: DomainInst[],
+  vulns: VulnInst[],
+): number {
+  const atkKey: StatKey = unit.attackType === 'physical' ? 'atkPhys' : 'atkMag';
+  const atkAdd = sumStat(buffs, domains, atkKey);
+  const critAdd = sumStat(buffs, domains, 'crit');
+  const critDmgAdd = sumStat(buffs, domains, 'critDmg');
+  const elemAdd = sumStat(buffs, domains, 'elem');
+  const ampAdd = sumStat(buffs, domains, 'amp');
+  const critChance = Math.max(0, Math.min(1, unit.panel.critChance + critAdd));
+  const critDamage = Math.max(0, unit.panel.critDamage + critDmgAdd);
+  const critMult = 1 + critChance * critDamage;
+  const elem = Math.max(0, unit.panel.elementDamage + elemAdd);
+  let vuln = 0;
+  for (const v of vulns) {
+    if (v.atk === unit.attackType) vuln = Math.max(vuln, v.value);
+  }
+  const perHit = unit.panel.attack * (1 + atkAdd) * critMult * (1 + elem) * (1 + ampAdd) * (1 + vuln);
+  return perHit * skill.hits * skill.coefPerHit;
+}
+
+interface Option {
+  skill: SkillV1 | null; // null = basic
+}
+
+function skillSupportScore(sk: SkillV1): number {
+  const e = sk.effects;
+  let s = 0;
+  if (e.domain && e.domain.stat !== 'defense') s += 100;
+  if (e.vuln) s += 80;
+  s += e.spGain * 15;
+  if (e.buffs.length > 0) s += 60;
+  return s;
+}
+
+function optionsForUnit(unit: UnitV1): Option[] {
+  const opts: Option[] = [{ skill: null }];
+  const dmg = unit.skills
+    .filter((s) => s.isDamage)
+    .sort((a, b) => b.baseDamage / Math.max(1, b.sp) - a.baseDamage / Math.max(1, a.sp) || a.costumeId - b.costumeId)[0];
+  const supps = unit.skills
+    .filter((s) => skillSupportScore(s) > 0)
+    .filter((s) => s !== dmg)
+    .sort((a, b) => skillSupportScore(b) - skillSupportScore(a) || a.sp - b.sp || a.costumeId - b.costumeId)
+    .slice(0, 2);
+  const seen = new Set<number>();
+  for (const s of [dmg, ...supps]) {
+    if (s && !seen.has(s.costumeId)) {
+      seen.add(s.costumeId);
+      opts.push({ skill: s });
+    }
+  }
+  return opts;
+}
+
+function stateKey(s: State): string {
+  const allyKey = s.ally.map((list) => list.map((b) => `${b.stat}:${b.value}:${b.remaining}`).sort().join(',')).join('|');
+  const domKey = s.domains.map((d) => `${d.stat}:${d.value}:${d.remaining}`).sort().join(',');
+  const vulnKey = s.vulns.map((v) => `${v.atk}:${v.value}:${v.remaining}`).sort().join(',');
+  return `${s.teamIdx}#${s.sp}#${s.cds.join(',')}#${allyKey}#${domKey}#${vulnKey}`;
+}
+
+export interface SolveV1Options extends V1Config {
+  maxTeamSize?: number;
+}
+
+export function solveFiendV1(characters: BoxCharacter[], dataset: HuntDataset, cfg: SolveV1Options): V1SolveResult {
+  const units = buildUnitsV1(characters, dataset);
+  const built = buildTeamsV1(units, cfg.maxTeamSize ?? 5);
+  const teams = built.teams;
+  const beamWidth = Math.max(1, cfg.beamWidth ?? 16);
+
+  const layouts = teams.map((t) => offsetsOf(t));
+  const teamOptions = teams.map((t) => t.units.map((u) => optionsForUnit(u)));
+  const basicGain = cfg.basicSpGain ?? 1;
+
+  let beam: State[] = [
+    {
+      teamIdx: 0,
+      sp: 0,
+      cds: zeroCds(teams[0]!),
+      ally: teams[0]!.units.map(() => []),
+      domains: [],
+      vulns: [],
+      damage: 0,
+      plan: [],
+    },
+  ];
+
+  for (let r = 1; r <= cfg.rounds; r++) {
+    const nextMap = new Map<string, State>();
+    for (const prev of beam) {
+      // 可选的队伍：留在当前队；或（r>1 时）切换到下一队
+      const teamChoices: Array<{ teamIdx: number; switched: boolean }> = [{ teamIdx: prev.teamIdx, switched: false }];
+      if (r > 1 && prev.teamIdx + 1 < teams.length) {
+        teamChoices.push({ teamIdx: prev.teamIdx + 1, switched: true });
+      }
+
+      for (const choice of teamChoices) {
+        const team = teams[choice.teamIdx]!;
+        const unitCount = team.units.length;
+        const spStart = r === 1 ? Math.min(cfg.spCap, cfg.spStart) : Math.min(cfg.spCap, prev.sp + cfg.spTurn);
+
+        let cds0: number[];
+        let domains0: DomainInst[];
+        let vulns0: VulnInst[];
+        let ally0: BuffInst[][];
+        if (choice.switched) {
+          cds0 = zeroCds(team);
+          ally0 = team.units.map(() => []);
+          domains0 = prev.domains.map((d) => ({ ...d, remaining: d.remaining - 1 })).filter((d) => d.remaining > 0);
+          vulns0 = prev.vulns.map((v) => ({ ...v, remaining: v.remaining - 1 })).filter((v) => v.remaining > 0);
+        } else {
+          cds0 = prev.cds.map((c) => (c > 0 ? c - 1 : 0));
+          ally0 = prev.ally.map((list) =>
+            list.map((b) => ({ ...b, remaining: b.remaining - 1 })).filter((b) => b.remaining > 0),
+          );
+          domains0 = r === 1 ? [] : prev.domains.map((d) => ({ ...d, remaining: d.remaining - 1 })).filter((d) => d.remaining > 0);
+          vulns0 = r === 1 ? [] : prev.vulns.map((v) => ({ ...v, remaining: v.remaining - 1 })).filter((v) => v.remaining > 0);
+        }
+
+        const steps: V1Step[] = [];
+        const offs = layouts[choice.teamIdx]!;
+
+        const dfs = (
+          slot: number,
+          sp: number,
+          cds: number[],
+          ally: BuffInst[][],
+          domains: DomainInst[],
+          vulns: VulnInst[],
+          pendingNext: BuffInst[],
+          roundDamage: number,
+        ) => {
+          if (slot === unitCount) {
+            const plan: V1PlanRound[] = [...prev.plan, { teamIdx: choice.teamIdx, switched: choice.switched, steps: steps.slice() }];
+            const st: State = {
+              teamIdx: choice.teamIdx,
+              sp,
+              cds: cds.slice(),
+              ally: ally.map((l) => l.slice()),
+              domains: domains.slice(),
+              vulns: vulns.slice(),
+              damage: prev.damage + roundDamage,
+              plan,
+            };
+            const key = stateKey(st);
+            const old = nextMap.get(key);
+            if (!old || st.damage > old.damage) nextMap.set(key, st);
+            return;
+          }
+
+          const unit = team.units[slot]!;
+          const baseOff = offs[slot]!;
+          // 进入该单位行动前，结算「下一名友军」类效果
+          let allyHere = ally;
+          if (pendingNext.length > 0) {
+            allyHere = ally.map((l, i) => {
+              if (i !== slot) return l;
+              let nl = l;
+              for (const b of pendingNext) nl = addBuff(nl, b.stat, b.value, b.remaining);
+              return nl;
+            });
+          }
+          const pendingAfter = [] as BuffInst[];
+
+          for (const opt of teamOptions[choice.teamIdx]![slot]!) {
+            if (opt.skill === null) {
+              const dmg = unitDamage(unit, { coefPerHit: 1, hits: 1, isBasic: true }, allyHere[slot]!, domains, vulns);
+              const gain = Math.min(basicGain, cfg.spCap - sp);
+              steps.push({ slot, costumeId: null });
+              dfs(
+                slot + 1,
+                sp + gain,
+                cds,
+                allyHere,
+                domains,
+                vulns,
+                [],
+                roundDamage + dmg,
+              );
+              steps.pop();
+              void pendingAfter;
+              continue;
+            }
+            const sk = opt.skill;
+            const flat = baseOff + unit.skills.indexOf(sk);
+            if ((cds[flat] ?? 0) > 0) continue;
+            if (sk.sp > sp) continue;
+
+            const dmg = sk.isDamage
+              ? unitDamage(unit, { coefPerHit: sk.coefPerHit, hits: sk.hits }, allyHere[slot]!, domains, vulns)
+              : 0;
+            const newSp = Math.min(cfg.spCap, sp - sk.sp + sk.effects.spGain);
+            const newCds = cds.slice();
+            if (sk.cooldown > 0) newCds[flat] = sk.cooldown;
+
+            let newAlly = allyHere;
+            let newDomains = domains;
+            let newVulns = vulns;
+            let nextPending: BuffInst[] = [];
+
+            if (sk.effects.domain && sk.effects.domain.stat !== 'defense') {
+              const dstat = sk.effects.domain.stat as StatKey;
+              newDomains = domains.filter((d) => !(d.stat === dstat && Math.abs(d.value - sk.effects.domain!.value) < 1e-9));
+              newDomains.push({ stat: dstat, value: sk.effects.domain.value, remaining: sk.effects.domain.turns });
+            }
+            if (sk.effects.vuln) {
+              newVulns = applyVulnList(vulns, sk.effects.vuln);
+            }
+            if (sk.effects.buffs.length > 0) {
+              newAlly = allyHere.map((l) => l.slice());
+              for (const b of sk.effects.buffs) {
+                if (b.scope === 'next') {
+                  nextPending.push({ stat: b.stat, value: b.value, remaining: b.turns });
+                } else if (b.scope === 'allies') {
+                  newAlly = newAlly.map((l) => addBuff(l, b.stat, b.value, b.turns));
+                } else {
+                  newAlly[slot] = addBuff(newAlly[slot]!, b.stat, b.value, b.turns);
+                }
+              }
+            }
+
+            steps.push({ slot, costumeId: sk.costumeId });
+            dfs(slot + 1, newSp, newCds, newAlly, newDomains, newVulns, nextPending, roundDamage + dmg);
+            steps.pop();
+          }
+        };
+
+        dfs(0, spStart, cds0, ally0.map((l) => l.slice()), domains0.slice(), vulns0.slice(), [], 0);
+      }
+    }
+
+    const next = [...nextMap.values()];
+    next.sort((a, b) => b.damage - a.damage || b.teamIdx - a.teamIdx || b.sp - a.sp);
+    beam = next.slice(0, beamWidth);
+  }
+
+  let best = beam[0]!;
+  for (const s of beam) if (s.damage > best.damage) best = s;
+
+  // 用确定性 replay 生成逐回合日志并校验伤害一致
+  const replayed = replayV1(teams, best.plan, cfg);
+  if (Math.abs(replayed.totalDamage - best.damage) > 1e-4 * Math.max(1, best.damage)) {
+    throw new Error(`v1 求解与回放不一致：${best.damage} vs ${replayed.totalDamage}`);
+  }
+  return {
+    teams,
+    mainDamageType: built.mainDamageType,
+    mainDpsName: built.mainDpsName,
+    ...replayed,
+    totalRounds: cfg.rounds,
+  };
+}
+
+interface ReplayOut {
+  rounds: V1RoundLog[];
+  totalDamage: number;
+  teamDamage: number[];
+  teamRounds: number[][];
+}
+
+/** 按给定 plan 确定性复算（与求解器同一套规则），输出逐回合日志 */
+export function replayV1(teams: TeamPlanV1[], plan: V1PlanRound[], cfg: V1Config): ReplayOut {
+  const layouts = teams.map((t) => offsetsOf(t));
+  const rounds: V1RoundLog[] = [];
+  const teamDamage = teams.map(() => 0);
+  const teamRounds: number[][] = teams.map(() => []);
+  const basicGain = cfg.basicSpGain ?? 1;
+  let sp = Math.min(cfg.spCap, cfg.spStart);
+  let cds = zeroCds(teams[0]!);
+  let ally: BuffInst[][] = teams[0]!.units.map(() => []);
+  let domains: DomainInst[] = [];
+  let vulns: VulnInst[] = [];
+  let prevTeam = 0;
+  let total = 0;
+
+  for (let r = 1; r <= cfg.rounds; r++) {
+    const pr = plan[r - 1];
+    if (!pr) break;
+    const team = teams[pr.teamIdx]!;
+    if (r > 1) {
+      sp = Math.min(cfg.spCap, sp + cfg.spTurn);
+      domains = domains.map((d) => ({ ...d, remaining: d.remaining - 1 })).filter((d) => d.remaining > 0);
+      vulns = vulns.map((v) => ({ ...v, remaining: v.remaining - 1 })).filter((v) => v.remaining > 0);
+      if (pr.teamIdx !== prevTeam) {
+        cds = zeroCds(team);
+        ally = team.units.map(() => []);
+      } else {
+        cds = cds.map((c) => (c > 0 ? c - 1 : 0));
+        ally = ally.map((l) => l.map((b) => ({ ...b, remaining: b.remaining - 1 })).filter((b) => b.remaining > 0));
+      }
+    }
+    prevTeam = pr.teamIdx;
+    teamRounds[pr.teamIdx]!.push(r);
+    const spStart = sp;
+    const offs = layouts[pr.teamIdx]!;
+    const actions: V1ActionLog[] = [];
+    let pending: BuffInst[] = [];
+    let roundDamage = 0;
+
+    for (const step of pr.steps) {
+      const unit = team.units[step.slot];
+      if (!unit) continue;
+      // 结算「下一名友军」效果
+      if (pending.length > 0) {
+        for (const b of pending) ally[step.slot] = addBuff(ally[step.slot]!, b.stat, b.value, b.remaining);
+        pending = [];
+      }
+      if (step.costumeId === null) {
+        const dmg = unitDamage(unit, { coefPerHit: 1, hits: 1, isBasic: true }, ally[step.slot]!, domains, vulns);
+        const gain = Math.min(basicGain, cfg.spCap - sp);
+        sp += gain;
+        roundDamage += dmg;
+        total += dmg;
+        teamDamage[pr.teamIdx]! += dmg;
+        actions.push({
+          slot: step.slot,
+          unitName: unit.name,
+          kind: 'basic',
+          costumeId: null,
+          label: '普攻',
+          spCost: 0,
+          spDelta: gain,
+          damage: dmg,
+          effectSummary: '',
+        });
+        continue;
+      }
+      const idx = unit.skills.findIndex((s) => s.costumeId === step.costumeId);
+      if (idx < 0) continue;
+      const sk = unit.skills[idx]!;
+      const dmg = sk.isDamage ? unitDamage(unit, { coefPerHit: sk.coefPerHit, hits: sk.hits }, ally[step.slot]!, domains, vulns) : 0;
+      sp = Math.min(cfg.spCap, sp - sk.sp + sk.effects.spGain);
+      const flat = offs[step.slot]! + idx;
+      if (sk.cooldown > 0) cds[flat] = sk.cooldown;
+      const effParts: string[] = [];
+      if (sk.effects.spGain > 0) effParts.push(`SP+${sk.effects.spGain}`);
+      if (sk.effects.domain && sk.effects.domain.stat !== 'defense') {
+        const d = sk.effects.domain;
+        domains = domains.filter((x) => !(x.stat === d.stat && Math.abs(x.value - d.value) < 1e-9));
+        domains.push({ stat: d.stat as StatKey, value: d.value, remaining: d.turns });
+        effParts.push(`${statLabel(d.stat as StatKey)}+${Math.round(d.value * 100)}%(${d.turns}回合领域)`);
+      }
+      if (sk.effects.vuln) {
+        const v = sk.effects.vuln;
+        vulns = applyVulnList(vulns, v);
+        effParts.push(`易伤+${Math.round(v.value * 100)}%(${v.turns}回合)`);
+      }
+      for (const b of sk.effects.buffs) {
+        effParts.push(`${statLabel(b.stat)}+${Math.round(b.value * 100)}%(${b.turns}回合)`);
+        if (b.scope === 'next') {
+          pending.push({ stat: b.stat, value: b.value, remaining: b.turns });
+        } else if (b.scope === 'allies') {
+          ally = ally.map((l) => addBuff(l, b.stat, b.value, b.turns));
+        } else {
+          ally[step.slot] = addBuff(ally[step.slot]!, b.stat, b.value, b.turns);
+        }
+      }
+      roundDamage += dmg;
+      total += dmg;
+      teamDamage[pr.teamIdx]! += dmg;
+      actions.push({
+        slot: step.slot,
+        unitName: unit.name,
+        kind: 'skill',
+        costumeId: sk.costumeId,
+        label: `${sk.costumeName} +${sk.level}`,
+        spCost: sk.sp,
+        spDelta: sk.effects.spGain - sk.sp,
+        damage: dmg,
+        effectSummary: effParts.join('、'),
+      });
+    }
+    rounds.push({
+      round: r,
+      teamIdx: pr.teamIdx,
+      teamRole: team.role,
+      spStart,
+      spEnd: sp,
+      actions,
+      roundDamage,
+      totalDamage: total,
+    });
+  }
+  return { rounds, totalDamage: total, teamDamage, teamRounds };
+}
+
+function statLabel(stat: StatKey): string {
+  switch (stat) {
+    case 'atkPhys':
+      return '物攻';
+    case 'atkMag':
+      return '魔法力';
+    case 'crit':
+      return '暴击率';
+    case 'critDmg':
+      return '暴击伤害';
+    case 'elem':
+      return '属性伤害';
+    case 'amp':
+      return '伤害增幅';
+  }
+}

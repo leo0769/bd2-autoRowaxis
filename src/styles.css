@@ -591,3 +591,27 @@ code {
   font-size: 13px;
   margin-bottom: 2px;
 }
+
+.flow-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  margin: 6px 0;
+  color: #3e4757;
+}
+.flow-step {
+  background: #f1f3f6;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 2px 10px;
+  font-size: 12px;
+}
+.cell-effect {
+  font-size: 10px;
+  color: #8a4b20;
+  line-height: 1.35;
+  border-top: 1px dashed #efd6c6;
+  padding-top: 2px;
+  margin-top: 2px;
+}

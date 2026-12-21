@@ -3,14 +3,11 @@ import type { Box } from './box/types';
 import { huntDisplayName, loadHuntDataset } from './data/dataset';
 import type { HuntDataset } from './data/types';
 import { defaultHuntConfig, computeBossHp, huntMaxLevel } from './engine/boss';
-import { buildAllUnits } from './engine/units';
-import { solveMultiTeam, type MultiTeamResult } from './engine/solver';
-import type { BattleConfig } from './engine/battle';
+import { solveFiendV1, type V1SolveResult } from './engine/v1/solver';
 
 function fmt(n: number): string {
   return Math.round(n).toLocaleString('en-US');
 }
-
 function fmtBig(n: number): string {
   if (n >= 1e12) return `${(n / 1e12).toFixed(2)} 万亿`;
   if (n >= 1e8) return `${(n / 1e8).toFixed(2)} 亿`;
@@ -18,12 +15,13 @@ function fmtBig(n: number): string {
   return fmt(n);
 }
 
+const ROLE_LABEL: Record<string, string> = { setup: '垫队', main: '主队', cleanup: '补伤' };
+
 interface RunResult {
   huntId: number;
   level: number;
-  cfg: BattleConfig;
   bossHp: number;
-  multi: MultiTeamResult;
+  res: V1SolveResult;
 }
 
 export default function AutoPlanner({ box }: { box: Box | null }) {
@@ -31,7 +29,6 @@ export default function AutoPlanner({ box }: { box: Box | null }) {
   const [dsError, setDsError] = useState('');
   const [huntId, setHuntId] = useState<number>(79);
   const [level, setLevel] = useState<number>(1);
-  const [teamCount, setTeamCount] = useState<number>(1);
   const [result, setResult] = useState<RunResult | null>(null);
   const [activeTeam, setActiveTeam] = useState<number>(0);
   const [error, setError] = useState('');
@@ -73,9 +70,8 @@ export default function AutoPlanner({ box }: { box: Box | null }) {
     try {
       const cfg = defaultHuntConfig(ds, hunt);
       const bossHp = computeBossHp(ds, hunt, safeLevel);
-      const units = buildAllUnits(box.characters, ds);
-      const multi = solveMultiTeam(units, { ...cfg, teamCount, teamSize: 5, beamWidth: 40 });
-      setResult({ huntId: hunt.id, level: safeLevel, cfg, bossHp, multi });
+      const res = solveFiendV1(box.characters, ds, { ...cfg, beamWidth: 16 });
+      setResult({ huntId: hunt.id, level: safeLevel, bossHp, res });
       setActiveTeam(0);
     } catch (e) {
       setResult(null);
@@ -85,34 +81,32 @@ export default function AutoPlanner({ box }: { box: Box | null }) {
     }
   };
 
-  const activeSolved = result?.multi.teams[activeTeam];
-  const killed = result ? result.multi.totalDamage >= result.bossHp : false;
-  // 找到首次达到 Boss 血量的队伍/回合
-  let killAt: { team: number; round: number } | null = null;
-  if (result && killed) {
-    outer: for (let t = 0; t < result.multi.teams.length; t++) {
-      for (const rd of result.multi.teams[t]!.result.rounds) {
-        if ((result.multi.cumulativeDamage[t - 1] ?? 0) + rd.totalDamage >= result.bossHp) {
-          // rd.totalDamage 为该队内累计伤害，cumulativeDamage[t-1] 为前面队伍累计，相加即全局累计
-          killAt = { team: t, round: rd.round };
-          break outer;
-        }
+  const res = result?.res;
+  const killed = res && result ? res.totalDamage >= result.bossHp : false;
+  let killRound: number | null = null;
+  if (res && result && killed) {
+    for (const rd of res.rounds) {
+      if (rd.totalDamage >= result.bossHp) {
+        killRound = rd.round;
+        break;
       }
     }
   }
 
+  const activeTeamDef = res?.teams[activeTeam];
+  const activeRounds = res ? res.rounds.filter((rd) => rd.teamIdx === activeTeam) : [];
+
   return (
     <section className="panel">
       <h2>
-        5. 魔兽追踪者 · 自动排轴 / 测伤（v0 估算）{' '}
+        5. 魔兽追踪者 · 自动排轴 / 测伤（v1 配合模型）{' '}
         {ds && <span className="tag muted">数据 v{ds.meta.gameVersion}</span>}
       </h2>
       <p className="muted small">
-        选「魔兽 + 等级」即可：Boss 血量按客户端等级公式计算，自动选队并排出逐回合轴（攻击顺序 1~5、技能/普攻、SP、伤害）。
-        规则常量来自数据表：<b>SP 上限 {ds?.battleDefault['spMaxCount'] ?? 20}</b>、<b>回合数{' '}
-          {(ds?.battleDefault['deathTimeStartTurnPvE'] ?? 11) - 1}</b>（第 {ds?.battleDefault['deathTimeStartTurnPvE'] ?? 11}{' '}
-        回合进入死亡时间）、每队起始 SP / 每回合增长取该魔兽配置、普攻回 1 SP。
-        <b> v0 为估算模型</b>：只算直接伤害，未建模爆发、buff/debuff、连锁、站位命中、首领机制与阵亡。
+        选「魔兽 + 等级」即可：按<b>角色定位</b>自动分 3 队——<b>1 队垫队</b>（领域 / 易伤 / SP 充能）→ <b>2 队主队</b>（主 C +
+        攻击/暴击/暴伤/增伤拐，拐在前、主 C 最后出手）→ <b>3 队补伤</b>；Beam Search 决定每回合动作与何时换队，并把增益/易伤/领域/SP 充能/普攻回 SP 计入伤害。
+        规则：SP 上限 {ds?.battleDefault['spMaxCount'] ?? 20}、全局 {(ds?.battleDefault['deathTimeStartTurnPvE'] ?? 11) - 1} 回合（第{' '}
+        {ds?.battleDefault['deathTimeStartTurnPvE'] ?? 11} 回合死亡时间）。<b>仍为估算模型</b>：未建模站位命中、连锁、持续伤害、爆发、Boss 机制与阵亡。
       </p>
       {dsError && <div className="error">数据集加载失败：{dsError}</div>}
       {!box && <p className="muted">先在上面导入 box（JSON），再来这里自动排轴。</p>}
@@ -121,7 +115,14 @@ export default function AutoPlanner({ box }: { box: Box | null }) {
           <div className="row">
             <label className="small muted">
               魔兽{' '}
-              <select value={huntId} onChange={(e) => { setHuntId(Number(e.target.value)); setLevel(1); setResult(null); }}>
+              <select
+                value={huntId}
+                onChange={(e) => {
+                  setHuntId(Number(e.target.value));
+                  setLevel(1);
+                  setResult(null);
+                }}
+              >
                 {ds.hunts.map((h) => (
                   <option key={h.id} value={h.id}>
                     #{h.id} {huntDisplayName(h, ds)}
@@ -131,20 +132,18 @@ export default function AutoPlanner({ box }: { box: Box | null }) {
             </label>
             <label className="small muted">
               等级{' '}
-              <select value={safeLevel} onChange={(e) => { setLevel(Number(e.target.value)); setResult(null); }}>
+              <select
+                value={safeLevel}
+                onChange={(e) => {
+                  setLevel(Number(e.target.value));
+                  setResult(null);
+                }}
+              >
                 {Array.from({ length: maxLevel }, (_, i) => i + 1).map((lv) => (
                   <option key={lv} value={lv}>
                     Lv.{lv}
                   </option>
                 ))}
-              </select>
-            </label>
-            <label className="small muted">
-              队伍数{' '}
-              <select value={teamCount} onChange={(e) => { setTeamCount(Number(e.target.value)); setResult(null); }}>
-                <option value={1}>1 队</option>
-                <option value={2}>2 队</option>
-                <option value={3}>3 队</option>
               </select>
             </label>
             <button className="btn primary" disabled={busy} onClick={run}>
@@ -158,106 +157,109 @@ export default function AutoPlanner({ box }: { box: Box | null }) {
           </div>
           {error && <div className="error">排轴失败：{error}</div>}
 
-          {result && activeSolved && (
+          {res && result && activeTeamDef && (
             <>
               <div className="chips">
                 <span className={`chip ${killed ? 'chip-ok' : 'chip-warn'}`}>
-                  {killed
-                    ? `可击杀${killAt ? `：第 ${killAt.team + 1} 队 T${killAt.round}` : ''}`
-                    : `未击杀：剩余 ${(((result.bossHp - result.multi.totalDamage) / result.bossHp) * 100).toFixed(1)}%`}
+                  {killed ? `可击杀：T${killRound}` : `未击杀：剩余 ${(((result.bossHp - res.totalDamage) / result.bossHp) * 100).toFixed(1)}%`}
                 </span>
                 <span className="chip">
-                  总伤害（{result.multi.teams.length} 队合计） <b>{fmtBig(result.multi.totalDamage)}</b>（{fmt(result.multi.totalDamage)}）
+                  总伤害 <b>{fmtBig(res.totalDamage)}</b>（{fmt(res.totalDamage)}）
                 </span>
                 <span className="chip">Boss 血量 <b>{fmtBig(result.bossHp)}</b></span>
-                <span className="chip">
-                  贪心基线 <b>{fmt(result.multi.teams.reduce((a, t) => a + t.baselines.greedy, 0))}</b>
-                </span>
-                <span className="chip">
-                  纯普攻基线 <b>{fmt(result.multi.teams.reduce((a, t) => a + t.baselines.basicOnly, 0))}</b>
-                </span>
-                <span className="chip">约束错误 <b>{result.multi.teams.reduce((a, t) => a + t.result.errors.length, 0)}</b></span>
+                <span className="chip">主 C <b>{res.mainDpsName}</b>（{res.mainDamageType === 'physical' ? '物理' : '魔法'}）</span>
+                {res.teams.map((t, i) => (
+                  <span key={i} className="chip soft">
+                    {ROLE_LABEL[t.role] ?? t.role}: {fmt(res.teamDamage[i] ?? 0)}
+                  </span>
+                ))}
+              </div>
+
+              <div className="flow-line small">
+                回合走向：
+                {groupRounds(res.rounds).map((g, i) => (
+                  <span key={i} className="flow-step">
+                    T{g.from}
+                    {g.to > g.from ? `–T${g.to}` : ''} {ROLE_LABEL[g.role] ?? g.role}
+                  </span>
+                ))}
               </div>
 
               <div className="team-tabs">
-                {result.multi.teams.map((t, i) => (
-                  <button
-                    key={i}
-                    className={`team-tab ${i === activeTeam ? 'active' : ''}`}
-                    onClick={() => setActiveTeam(i)}
-                  >
-                    队伍 {i + 1} · {fmt(t.result.totalDamage)}
+                {res.teams.map((t, i) => (
+                  <button key={i} className={`team-tab ${i === activeTeam ? 'active' : ''}`} onClick={() => setActiveTeam(i)}>
+                    {i + 1} 队 · {ROLE_LABEL[t.role] ?? t.role} · {fmt(res.teamDamage[i] ?? 0)}
                   </button>
                 ))}
               </div>
-              {result.multi.teams.length > 1 && (
-                <p className="muted small">
-                  多队 v0 近似：按 1→2→3 队顺序、队员互不重复，每队独立结算 SP/冷却并各打 {result.cfg.rounds} 回合；未建模换队限制、场上残留领域/增益与阵亡。
+
+              {activeRounds.length === 0 ? (
+                <p className="muted">
+                  该队未出场：在 v1 估算下主队打满 {res.totalRounds} 回合伤害更高（模型未含阵亡/Boss 击杀队伍，接入后补伤队会自动接上）。
                 </p>
-              )}
-
-              <div className="axis-scroll">
-                <div className="axis-grid" style={{ gridTemplateColumns: `132px repeat(${activeSolved.team.length}, minmax(128px, 1fr))` }}>
-                  {/* 表头：出手顺序 */}
-                  <div className="axis-corner muted small">回合 / 出手顺序 →</div>
-                  {activeSolved.team.map((u, i) => (
-                    <div key={`${u.roleId}-${u.name}`} className="axis-col-head">
-                      <div className="order-badge">{i + 1}</div>
-                      <div className="unit-name">{u.name}</div>
-                      <div className="muted small">
-                        {u.element} · {u.attackType === 'physical' ? '物理' : '魔法'} · 单段 {fmtBig(u.damagePerHit)}
-                      </div>
-                    </div>
-                  ))}
-
-                  {activeSolved.result.rounds.map((rd) => {
-                    const byUnit = new Map<number, (typeof rd.actions)[number]>();
-                    for (const a of rd.actions) byUnit.set(a.unit, a);
-                    return (
-                      <FragmentRow key={rd.round}>
-                        <div className="axis-round-head">
-                          <div className="round-no">T{rd.round}</div>
-                          <div className="mono small">
-                            SP {rd.spStart}→{rd.spEnd}
-                          </div>
-                          <div className="small">本轮 {fmtBig(rd.roundDamage)}</div>
-                          <div className="muted small">累计 {fmtBig(rd.totalDamage)}</div>
+              ) : (
+                <div className="axis-scroll">
+                  <div
+                    className="axis-grid"
+                    style={{ gridTemplateColumns: `132px repeat(${activeTeamDef.units.length}, minmax(140px, 1fr))` }}
+                  >
+                    <div className="axis-corner muted small">全局回合 / 出手顺序 →</div>
+                    {activeTeamDef.units.map((u, i) => (
+                      <div key={`${u.roleId}-${u.name}`} className="axis-col-head">
+                        <div className="order-badge">{i + 1}</div>
+                        <div className="unit-name">{u.name}</div>
+                        <div className="muted small">
+                          {u.element} · {u.attackType === 'physical' ? '物理' : '魔法'} · 单段 {fmtBig(u.basicDamage)}
                         </div>
-                        {activeSolved.team.map((_, i) => {
-                          const a = byUnit.get(i);
-                          if (!a) {
+                      </div>
+                    ))}
+                    {activeRounds.map((rd) => {
+                      const bySlot = new Map<number, (typeof rd.actions)[number]>();
+                      for (const a of rd.actions) bySlot.set(a.slot, a);
+                      return (
+                        <FragmentRow key={rd.round}>
+                          <div className="axis-round-head">
+                            <div className="round-no">T{rd.round}</div>
+                            <div className="mono small">
+                              SP {rd.spStart}→{rd.spEnd}
+                            </div>
+                            <div className="small">本轮 {fmtBig(rd.roundDamage)}</div>
+                            <div className="muted small">累计 {fmtBig(rd.totalDamage)}</div>
+                          </div>
+                          {activeTeamDef.units.map((_, i) => {
+                            const a = bySlot.get(i);
+                            if (!a) {
+                              return (
+                                <div key={i} className="axis-cell idle">
+                                  <span className="muted small">—</span>
+                                </div>
+                              );
+                            }
+                            const isSkill = a.kind === 'skill';
                             return (
-                              <div key={i} className="axis-cell idle">
-                                <span className="muted small">—</span>
+                              <div key={i} className={`axis-cell ${a.kind}`} title={`${a.unitName} ${a.label} 伤害 ${Math.round(a.damage)}`}>
+                                <div className="cell-tags">
+                                  <span className={`act-badge ${isSkill ? 'skill' : 'basic'}`}>{isSkill ? '技能' : '普攻'}</span>
+                                  <span className="burst-badge" title="当前版本未建模爆发">爆 0</span>
+                                </div>
+                                <div className="cell-label">{isSkill ? a.label : '普攻'}</div>
+                                <div className="cell-meta mono">
+                                  {isSkill ? `${a.spCost}SP` : `+${a.spDelta}SP`} · {fmtBig(a.damage)}
+                                </div>
+                                {a.effectSummary && <div className="cell-effect">{a.effectSummary}</div>}
                               </div>
                             );
-                          }
-                          const isSkill = a.kind === 'skill';
-                          return (
-                            <div key={i} className={`axis-cell ${a.kind}`} title={`${a.unitName} ${a.label} 伤害 ${Math.round(a.damage)}`}>
-                              <div className="cell-tags">
-                                <span className={`act-badge ${isSkill ? 'skill' : a.kind === 'basic' ? 'basic' : 'invalid'}`}>
-                                  {isSkill ? '技能' : a.kind === 'basic' ? '普攻' : '非法'}
-                                </span>
-                                <span className="burst-badge" title="v0 未建模爆发">爆 {a.burst}</span>
-                              </div>
-                              <div className="cell-label">{isSkill ? a.label : a.kind === 'basic' ? '普攻' : a.label}</div>
-                              <div className="cell-meta mono">
-                                {isSkill ? `${a.spCost}SP` : a.kind === 'basic' ? `+${a.spDelta}SP` : ''} · {fmtBig(a.damage)}
-                              </div>
-                            </div>
-                          );
-                        })}
-                      </FragmentRow>
-                    );
-                  })}
+                          })}
+                        </FragmentRow>
+                      );
+                    })}
+                  </div>
                 </div>
-              </div>
+              )}
 
               <p className="muted small">
-                读法：列 = 出手顺序（1→5），行 = 回合；<span className="act-badge skill">技能</span> 显示服装名与突破等级，
-                <span className="act-badge basic">普攻</span> 回 1 SP；每行左侧是回合号、SP 起止、本轮/累计伤害。
-                「爆 0」表示 v0 未使用爆发（爆发系统尚未建模）。
+                读法：队伍页签 = 1 队垫队 / 2 队主队 / 3 队补伤；行 = 全局回合（同一场战斗的时间线），列 = 该队出手顺序；格内标注技能/普攻、SP
+                变化、伤害与施加的配合效果（增益/易伤/领域/SP 充能）；「爆 0」为预留的爆发位（未建模）。
               </p>
             </>
           )}
@@ -265,6 +267,19 @@ export default function AutoPlanner({ box }: { box: Box | null }) {
       )}
     </section>
   );
+}
+
+function groupRounds(rounds: V1SolveResult['rounds']): Array<{ role: V1SolveResult['teams'][number]['role']; from: number; to: number }> {
+  const out: Array<{ role: V1SolveResult['teams'][number]['role']; from: number; to: number }> = [];
+  for (const r of rounds) {
+    const last = out[out.length - 1];
+    if (last && last.role === r.teamRole) {
+      last.to = r.round;
+    } else {
+      out.push({ role: r.teamRole, from: r.round, to: r.round });
+    }
+  }
+  return out;
 }
 
 function FragmentRow({ children }: { children: ReactNode }) {
