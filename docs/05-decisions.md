@@ -60,6 +60,17 @@
 - **校验**：构建时写 `validation.errors/warnings`；外键（hunt→deck/bossChar/bossParts、deck 服装 ⊆ costumes、playableCostumes ⊆ costumes）必须 0 error。
 - **影响**：每次版本更新重新跑脚本即可；体积随版本增长（~7MB/版），后续可考虑按需拆表或压缩。
 
+## D-010 v0 伤害模型：透明估算，不冒充实战
+
+- **背景**：数据表里没有现成的官方伤害公式（技能描述是带占位符的模板，倍率只在 `buffs` 的 `DotDamage/EnhancedDamage.buffValue` 里能拿到近似每段系数；buff 系统、连锁、站位等 v0 未解析）。
+- **决定**（2026-12-21）：v0 采用可解释的简化公式：`damagePerHit = attack × (1 + critChance×critDamage) × (1 + elementDamage)`，技能伤害 = `damagePerHit × repeatCount × 每段系数`，普攻 = `1 段 × 系数 1.0`；面板直接用 GameKee 结算值；SP 上限缺省 30（猜测）；只算直接伤害，忽略 buff/debuff、连锁、站位命中、首领机制、部位与阶段。
+- **影响**：数字只用于**同一模型内的横向比较**（选队/排轴/与贪心基线对比），界面与文档必须标注「v0 估算，非实战伤害」；任何对外自称"最优"之前必须接入真实战报校准（误差 ≤2% 目标）。
+
+## D-011 自动排轴 v0：Top5 选队 + Beam Search
+
+- **决定**：选队按「最高单次技能伤害」取前 5（无伤害技能角色不入队）；每回合每单位在 [普攻 + 伤害最高的前 2 个可用技能] 中做 DFS 枚举，以 `(sp, cds)` 做状态去重，Beam 宽度 40 按累计伤害截断；输出前用 `simulateBattle` 复算，errors 必须为 0。
+- **验证**：小规模穷举对照测试证明可拿到全局最优；真实 box（75 角色/123 服装）跑 10 回合 <0.5 秒（tsx 启动除外）。
+
 ---
 
 ## Open Questions（待决）
@@ -67,7 +78,8 @@
 1. ~~**GameKee 个人练度接口**是什么？~~ **已解决（2026-12-21）**：见 `docs/03-data-sources.md` 1.3 节；`myRoleList` 返回全量 box（角色/服装突破/潜能数量/刻印觉醒/装备词条/面板）。token 方案按 D-008 后置（先 JSON 导入）。
 2. ~~首个目标玩法选哪一个？~~ **已决（D-007）**：先做魔兽追踪者。
 3. 数据管线走哪条：**已选「从原始表自建子集」（D-009）**；待定的是原始表的更新渠道（客户端解包 / 与开源私服协作 / 手工导出），每逢版本更新跑一次 `scripts/build-dataset.mjs`。
-4. 暴击与随机目标的默认策略设成什么？（倾向"期望伤害"为主，可选"必暴/不暴"复现）
+4. ~~暴击与随机目标的默认策略~~ → v0 采用**期望伤害**（D-010）；"必暴/不暴/随机"复现口径留待接入真实战报后一起定。
 5. 是否需要兼容导入 `bd2sim-formation` 与 `Browndust2-battletools` 的存档？（倾向：是）
 6. License 与项目名：待定。
 7. GameKee box 的 `role_id` / `name_code` 与原始数据表 `chars.id` / `costumes.id` 的映射表怎么建与维护？（已确认 `costumeList[].id` 直接等于 `costumes.id`，`uniqueCharId` 可由服装反查；`name_code` 需另建映射，见 03 文档）
+8. **待校准项**（阻塞 v0 → 实战可信）：真实伤害公式与乘区顺序、SP 上限（v0 猜 30）、cooldown 语义、每段系数取 `DotDamage.buffValue` 是否成立、buff/debuff 与连锁的数值——需要至少一场实机战报（截图/录像/逐轮伤害）。

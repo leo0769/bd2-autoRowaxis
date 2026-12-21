@@ -10,7 +10,8 @@
     "preview": "vite preview",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "dataset": "node scripts/build-dataset.mjs"
+    "dataset": "node scripts/build-dataset.mjs",
+    "solve": "tsx scripts/solve-fiend.ts"
   },
   "repository": {
     "type": "git",
@@ -25,6 +26,7 @@
     "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@vitejs/plugin-react": "^6.3.1",
+    "tsx": "^4.23.16",
     "typescript": "^7.1.2",
     "vite": "^8.4.4",
     "vitest": "^5.1.2"

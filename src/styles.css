@@ -390,3 +390,22 @@ code {
 .hunt-name {
   font-weight: 600;
 }
+
+.num-input {
+  width: 64px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 6px;
+  font-size: 12px;
+}
+
+.solved-team {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 8px 0;
+}
+
+.axis-table td {
+  vertical-align: top;
+}

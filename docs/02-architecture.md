@@ -86,3 +86,29 @@ flowchart LR
 | Box 获取摩擦/合规 | 玩家不填、填错、凭据风险 | 优先合规来源（GameKee 练度）；提供手动/JSON 导入；绝不存凭据 |
 | 求解效果不达预期 | 自动轴不如手排 | 先做"手动排轴 + 评估"保证有用，再上自动求解；保留人类可改 |
 | 与已有工具同质化 | 重复建设 | 聚焦 PVE 排轴的求解与解释；格式与现有工具互通 |
+
+## 8. v0 实现与假设（2026-12-21，代码已落地）
+
+> 目标：先把「box → 确定性模拟 → 自动排轴」闭环跑通。v0 是**透明估算模型**，数值不可当实战伤害，只用于横向比较方案。
+
+### 8.1 代码结构
+
+| 路径 | 内容 |
+| --- | --- |
+| `src/engine/units.ts` | `buildUnitDef`：Box 角色 → 引擎单位（技能变体、伤害系数、普攻、期望单段伤害） |
+| `src/engine/battle.ts` | `simulateBattle`（确定性事件模拟）、`validatePlan`、`basicOnlyPlan`、`greedyPlan` |
+| `src/engine/solver.ts` | `solveHunt`：选队 + Beam Search 排轴 + 基线对比 |
+| `src/AutoPlanner.tsx` | 页面「5. 魔兽追踪者 · 自动排轴」：选魔兽/回合/SP 上限，一键出轴并展示逐回合表 |
+| `scripts/solve-fiend.ts` | CLI：`npm run solve -- <box.json> [huntId] [rounds] [spCap] [beam]` |
+
+### 8.2 规则与公式（v0 假设，逐条可推翻）
+
+1. **回合**：`rounds` 回合；第 1 回合 SP = `hunt.spStart`（缺省 20），之后每回合开始 `SP = min(spCap, SP + hunt.spTurn)`（缺省 5）。**spCap 缺省 30（猜测，未由数据表证实）**。
+2. **冷却**：技能冷却 N → 使用当回合结束置 N，之后每回合开始 -1，`<=0` 可用；即冷却 5 的技能使用后第 6 回合可再用。每套服装冷却独立。
+3. **技能变体**：`costumes[costumeId].skillGroupId → skills[groupId][min(costume.level, len-1)]`，`costume.level` 即 GameKee 的突破 `0..5`。
+4. **伤害系数**：取该变体 `buffId` 中 `classType` 匹配 `/Damage/`（`DotDamage`、`EnhancedDamage`）且 `buffValue>0` 的最大值作为「每段系数」；`hits = repeatCount ?? 1`；部分服装无此类 buff → 视为纯辅助技能（v0 不参与求解）。
+5. **面板**：直接用 GameKee 结算值：`attack = max(physicalDamage, magicDamage)`；`critMult = 1 + criticalChance × criticalDamage`（期望）；`damagePerHit = attack × critMult × (1 + elementDamage)`。
+6. **普攻**：1 段、系数 1.0、0 SP、无冷却 = `damagePerHit`。
+7. **未建模（v0 明确忽略）**：buff/debuff（攻防增减、易伤、连锁、护盾等）、技能倍率随潜能/技能潜能的变化、属性克制关系（仅用了角色自身 `elementDamage` 加成）、站位/攻击范围/击退、首领部位与血线阶段、固定暴击连锁、首领反击/驱散/SP 干扰、暴击随机性（只用期望）。潜能节点与数量、装备词条仅体现在 GameKee 面板里。
+8. **求解**：选队 = 最高单次技能伤害前 5（无伤害技能角色不入队）；每回合每单位按顺序选 [普攻 + 伤害最高的前 2 个可用技能]，DFS 枚举 + 状态去重 `(sp, cds)` + Beam（缺省宽 40）按累计伤害截断；结果交给 `simulateBattle` 复算校验（errors 必须为 0）。
+9. **验收**：`src/engine/engine.test.ts` 8 项（含小规模穷举对照证明 beam 可拿到最优、确定性、SP/冷却约束、选队规则）；全套测试 19 项通过。

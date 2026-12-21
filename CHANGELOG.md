@@ -57,3 +57,15 @@
 - 新增 `src/HuntPreview.tsx`：页面「4. 魔兽追踪者 · 数据预览」列表（首领名、SP 起始/每回合增长、固定连锁、部位数与名称、阶段阈值、筛选）。
 - 测试：`src/data/dataset.test.ts` 4 项（meta/统计自洽、battleDefault 常量、79 个魔兽外键完整、展示辅助）；全套 11 项通过；`tsc` 与 `vite build` 通过；dev server `/dataset/index.json`、`/dataset/2.41.12.json` 返回 200。
 - 文档：`docs/03-data-sources.md` 新增 2.4 节（自建数据集清单与校验）、`docs/04-roadmap.md` Phase 1 收尾 + Phase 2 清单、`docs/05-decisions.md` 新增 D-009、`README.md` 状态更新。
+
+### Phase 2/3 原型：规则引擎 v0 + 基于 box 的自动排轴（v0 估算）
+- 新增 `src/engine/units.ts`：Box 角色 → 引擎单位（服装按突破取 `skills[groupId][level]` 变体；每段系数取 buffId 中 `/Damage/` 类最大 `buffValue`；`damagePerHit = attack × (1+critChance×critDamage) × (1+elementDamage)`；普攻=1 段系数 1.0、0SP 无冷却）。
+- 新增 `src/engine/battle.ts`：确定性事件模拟（SP start/turn/cap、冷却每回合 -1、行动顺序、非法动作记录 errors 不生效、逐回合与逐动作日志）；`basicOnlyPlan` / `greedyPlan` 基线。
+- 新增 `src/engine/solver.ts`：Top5 选队（最高单次技能伤害，0 伤害角色不入队）+ 每单位 [普攻 + 伤害前 2 可用技能] DFS 枚举 + `(sp,cds)` 状态去重 + Beam(40) + 结果复算。
+- 新增 `src/engine/engine.test.ts`（8 项）：SP/冷却/重复行动/SP 不足校验、样例 box 数值对齐、真实数据集求解、确定性、不劣于基线、**小规模穷举对照（beam=全局最优）**、选队规则。全套 19 项通过。
+- 新增 `src/AutoPlanner.tsx`：页面「5. 魔兽追踪者 · 自动排轴」（选魔兽默认 #79、回合数、SP 上限；输出队伍、求解器/贪心/纯普攻对比、逐回合轴表）。`scripts/solve-fiend.ts`：CLI `npm run solve -- <box.json> [huntId] [rounds] [spCap] [beam]`。
+- **用真实 box.json（75 角色/123 服装）实测**（v0 估算，10 回合，SP 上限 30，beam 40，0 约束错误）：
+  - 当期魔兽 #79 GNR-GH01（暗，SP 15/+5）：求解器 855,393 ｜贪心 851,708 ｜纯普攻 357,409（较纯普攻 +139.3%）；队伍 神圣悠丝缇亚/伊柯利普斯/鲁/帕莱特/斐杰；神圣悠丝缇亚占伤害 66%+。
+  - 魔兽 #1 暗食鬼（SP 20/+5）：求解器 885,608 ｜贪心 867,568 ｜纯普攻 357,409（+147.8%）。
+- 文档：`docs/02-architecture.md` 新增 §8（v0 假设清单与代码结构）、`docs/04-roadmap.md` Phase 2/3 更新、`docs/05-decisions.md` 新增 D-010（v0 透明估算模型）与 D-011（求解器设计），Open Question 4 结论写入、新增 Open Question 8（待校准项：真实公式/SP 上限/冷却语义/系数口径/战报）。
+- 注意：v0 未建模 buff/debuff、连锁、属性克制（只用自身 elementDamage）、站位命中、首领部位/阶段与机制，数字仅用于同模型横向比较。
