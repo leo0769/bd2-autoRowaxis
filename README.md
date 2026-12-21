@@ -22,7 +22,7 @@
 
 - GitHub 上没有现成的「读 box → 自动为 PVE 活动排轴」成品。现有项目要么只做排轴不认 box（[Browndust2-battletools](https://github.com/accleracter/Browndust2-battletools)），要么认 box 但只做配队/分装、逐回合流程靠抓攻略（[bd2-assistant](https://github.com/secondt732-source/bd2-assistant)）。
 - [棕塵模擬器](https://bd2-simulator.xcz.app/) 已把 box + 模拟 + 自动配队 + 排轴 + 分享做完，但引擎闭源（签名 wasm）、定位偏 PVP/自动组队；PVE 活动的逐回合排轴、低配 box 过关、可解释对比仍是空档。
-- 数据不用爬 GameKee 图鉴：游戏原始数据表可以做成版本化数据集；GameKee 只承担「玩家练度（box）」这一块（接口待最终确认，见 [docs/03-data-sources.md](docs/03-data-sources.md)）。
+- 数据不用爬 GameKee 图鉴：游戏原始数据表可以做成版本化数据集；**GameKee 承担「玩家练度（box）」**——`/v1/protected/userBindGameUser/myRoleList` 已打通（2026-12-21），可返回角色等级、服装突破、潜能数量、刻印觉醒、装备词条与面板，需要用户本人的 GameKee 登录态 token（仅本地保存，见 [docs/03-data-sources.md](docs/03-data-sources.md)）。
 
 ## 原则
 

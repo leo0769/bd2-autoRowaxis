@@ -31,18 +31,94 @@ GET /v1/bdRoster/query-role-list-json?uid={uid}
 - `skin[]` 字段（节选）：`id`、`name`、`name_code`、`icon`、`skill_name`、`skills`（JSON 字符串，含 `potential[]` 潜力文案、倍率描述等）、`burst`（JSON 字符串，爆发文案）、`t_live`（梯度评级）、`cqbq`（抽取标签）、`qdbq`（适用场景标签）、`qdms`、`star`、`attr`、`is_having` 等。
 - **`is_having` 全为 `false`：这是字典不是个人 box**。字段是中文文案与图片 URL，数值不全（倍率写在文案里），适合做名称/图标/评级/攻略标签，不适合作为战斗数值源。
 
-### 1.3 练度（个人 box）页面
+### 1.3 练度（个人 box）—— 已打通 ✅（2026-12-21 确认）
 
-- 页面：`https://www.gamekee.com/user/zs/index/{uid}.html`（路由名 `wikiUserZsIndex`，标题「英雄数据 / 游戏数据」）。
-- 页面内导航（来自路由定义与 SSR 文本）：练度 / 抽卡 / 阵容 / 更新数据 / 角色管理 / 我的保存 / 创建阵容。社区截图还能看到「总战斗力 / UID / 练度评级 / 超过玩家 %」。
-- 说明：平台确实存有玩家维护的 personal box（支持页面内「角色管理」编辑，以及游戏内辅助上传）。**理论上可作为我们的 box 数据源。**
+页面：`https://www.gamekee.com/user/zs/index/{uid}.html`。练度数据由 GameKee 账号体系托管，**本人**的完整明细需要带登录态（见 1.3.3 认证）；**他人**公开可见的只有总览（见 1.3.2）。
 
-**尚未定位：读取个人练度的接口。** 已确认：
-- 页面为 Nuxt/Webpack SPA；PC 版对应懒加载 chunk `8463` / `8508`，wap 版对应 `3908` / `5969`（`cdnstatic.gamekee.com/wiki/spa/apps/{web,wap}/client/dist/js/` 下按 runtime 映射的 hash 文件名拉取均 404，未能取得源码）。
-- 已穷举 `/v1/bdRoster/*`、`/v1/user*`、`/v1/zs*`、`/v1/bdUser*` 等 60+ 候选路径，除上述 3 个外全部 404。
-- 无头浏览器（Edge headless）在本机环境下无法启动，故未能抓实际请求。
+#### 1.3.1 认证与请求头
 
-**下一步（人工 1 分钟）**：浏览器打开练度页 → F12 → Network → Fetch/XHR → 刷新 → 找到返回练度数据的请求，把 URL、方法、请求头、响应样例（脱敏）贴到 issue；之后把它写进 `src/data/gamekee.ts` 适配器。
+- 登录态：请求头 `Access-Token: <userToken>`（同时带 Cookie `userToken`）；`userToken` 是 JWT，有 `exp`，会过期。
+- 通用头：`game-alias: zsca2`、`Lang: zh-cn`、`device-num: 1`、`Content-Type: application/json`、`Referer: https://www.gamekee.com/zsca2/`。
+- 完整数据（潜力、刻印、装备词条等）依赖绑定状态：`myGameUserList[].token_state = 1` 表示已绑定游戏侧 token（由 GameKee 小助手/游戏内辅助上传）。`token_state = 0` 时部分字段为空 / 为 0。
+
+#### 1.3.2 公开总览（无需登录）
+
+```http
+POST https://www.gamekee.com/v1/userBindGameUser/getOtherGameUserInfoByGameUid
+Content-Type: application/json
+(game-alias: zsca2 等通用头)
+
+{ "game_uid": "<游戏内 UID>", "game_id": 50118 }
+```
+
+返回 `data`：
+
+| 字段 | 说明 |
+| --- | --- |
+| `game_uid` / `game_user_name` / `union_name` | 游戏 UID、昵称、公会名 |
+| `role_avatar` / `icon_flow` / `icon_upper` / `title_icon` | 头像 / 公会徽章 / 称号图标 |
+| `total_battle_power` | 总战斗力 |
+| `character_collection_rate` / `fashion_collection_rate` | 角色/服装收藏率（未登录访问时为 0） |
+| `character_num` / `character_total_num` / `fashion_num` / `fashion_total_num` / `full_of_broken` | 持有计数（未登录时为 0；`*_total_num` 仍返回 89 / 194） |
+| `updated_at` | Unix 秒 |
+| `character[]` | 仅**公开展示位**（固定 2 个）：`{id, avatar, proficiency, proficiency_score, proficiency_score_format, proficiency_percentile, proficiency_rating, proficiency_rating_format, element}` |
+| `token_state` | 0=未绑定，1=已绑定游戏侧 token |
+
+> 结论：公开接口只够做「总战力 + 展示角色 + 收藏率（登录后）」，**不够排轴**。
+
+#### 1.3.3 本人完整 box（需 Access-Token）—— 关键接口
+
+```http
+POST https://www.gamekee.com/v1/protected/userBindGameUser/myRoleList    body: {}
+→ data: [ Role ]           // 每个角色一条，含练度明细（示例账号 75 条、123 套服装）
+POST https://www.gamekee.com/v1/protected/userBindGameUser/roleInfo      body: { "id": <Role.id> }
+→ data: Role               // 单个角色详情
+POST https://www.gamekee.com/v1/protected/userBindGameUser/myBattleList  body: {}
+→ data: [ { id, type, team: [[{name_code, avatar, level, attr, damage, sequence}]], boss_name, boss_attr, level, statistics_info, updated_at } ]   // 游戏内保存的阵容
+POST https://www.gamekee.com/v1/protected/userBindGameUser/myGameUserList body: {}
+→ data: [{ game_uid, game_user_name, role_avatar, title_icon, token_state }]
+POST https://www.gamekee.com/v1/protected/userBindGameUser/myEquipment   body: {}
+→ data: { equipmentList: [...] | null }   // 本账号实测为 null（装备随角色在 extra_info.equipmentList 里）
+POST https://www.gamekee.com/v1/protected/userBindGameUser/refresh       body: {}
+→ data: null   // 触发 GameKee 从绑定的游戏侧刷新数据
+POST https://www.gamekee.com/v1/protected/userBindGameUser/info          body: {}
+→ data: 同公开总览（本人视角，含收藏率）
+```
+
+**`Role` 对象（`myRoleList` 的元素）**
+
+| 字段 | 说明 |
+| --- | --- |
+| `id` | 角色记录主键（`roleInfo` 用它查）；`role_id` | 游戏内部角色 id（对应数据表 `chars.id` 系） |
+| `role_name` / `avatar` / `element` / `position` | 名称、头像、属性（水/火/风/光/暗）、定位 |
+| `physical_damage` / `magic_damage` / `critical_damage` / `element_damage` / `health` | 角色面板值；各自配套 `*_percentile`、`*_enum`（评级/百分位） |
+| `proficiency` / `proficiency_score` / `proficiency_rating` / `proficiency_percentile` | 练度值/评分/评级/百分位 |
+| `skin_collection_rate` | 该角色服装收藏率 |
+| `extra_info` | **JSON 字符串**（需二次 `JSON.parse`），核心字段见下 |
+| `costume_items[]` | 扁平服装列表：`{ level(0~5 突破), useChar, nameCn, name_code("内容id-皮肤序号"), icon, image, potential_num, skill_potential_num, levelIcon }` |
+| `char_buff` | 羁绊/收藏类加成（`[{isPercent, statType, statValue}]` 或 `null`） |
+
+**`extra_info`（JSON 字符串解析后）**
+
+| 字段 | 说明 |
+| --- | --- |
+| `charInfo` | `{id, level, name, type, element, grade, growthGrade, inventIndex, avatar, avatarName, elementIcon}` |
+| `awakeInfo` | `{imprintSlot1Level, imprintSlot2Level, imprintSlot3Level, isAwake}` |
+| `costumeList[]` | 完整服装列表：`{id, designId, inventIndex, level(突破), useChar, nameCn, pickChar, potentialNum, skillPotentialNum, costumeDesign:{name, faceIcon, inventoryIllustIcon}, levelIcon, icon}` |
+| `equipmentList[]` | 5 部位装备：`{id, name, slotType(0~4), grade, gradeScore, level, growthRank, growthScore, starNum, equipType, lockFlag, pickupChar, icon, mainOption[], subOption[], privateOption[]}`；每个 option：`{id, groupId, charStatType, charStatValue, charStatValueBase, charStatValueAdd, charStatIsPercent}` |
+| `physicalDamage` / `magicDamage` / `physicalDefense` / `magicDefense` / `health` / `criticalChance` / `criticalDamage` / `elementDamage` / `elementResistance` | 结算后的最终面板（数值/小数） |
+
+**可用性评估**
+
+- 覆盖度：角色 → 服装（含突破 `level`、潜能数量 `potentialNum` / `skillPotentialNum`、`useChar` 绑定关系）→ 觉醒/刻印（`awakeInfo`）→ 装备与词条（含百分比/固定值）→ 面板。**足以作为排轴工具的 box 输入**（潜能的「点了哪几个节点」只给数量，不给具体节点；必要时让用户补选或从 `costume_items[].name_code` 映射）。
+- 注意：`extra_info`、`char_buff` 等是**字符串套 JSON**；`myRoleList` 返回体约 340KB（75 角色），字段多、命名不统一（`potentialNum` vs `costume_items[].potential_num`）。
+- 结构化样例（脱敏、字段齐全）见 [samples/gamekee-roster.sample.json](../samples/gamekee-roster.sample.json)。
+
+#### 1.3.4 产品侧注意
+
+- **凭据处理**：用户的 `userToken` 只应留在本地（浏览器内存/localStorage 可选），**不上传我们的任何服务器、不进日志、不进仓库**；过期后要求用户重新登录获取。
+- 若不想让用户交 token：备选是「手动编辑 + 导入 JSON」模式（把 `myRoleList` 的响应保存为文件导入）。
+- GameKee 随时可能变更接口/加验证码/限流：适配器要做降级与明确报错；接口仅用于读取玩家自己的数据。
 
 ### 1.4 其它 GameKee 内容接口（备查）
 

@@ -6,18 +6,18 @@
 
 - [x] GitHub 生态检索（排轴 / 配队 / 模拟器 / 周边）
 - [x] 棕塵模擬器站点剖析（数据、box schema、formation 格式、引擎边界）
-- [x] GameKee 能力验证（图鉴接口可用；练度页存在；个人 box 接口待抓包确认）
+- [x] GameKee 能力验证（图鉴接口可用；练度页存在；**个人 box 接口已打通**，见 03 文档 1.3 节）
 - [x] 立项文档、架构草案、数据源笔记
 
 **遗留**
-- [ ] 抓包拿到 GameKee 个人练度接口（见 03 文档 1.3 节）
 - [ ] 确定项目名称、License
+- [ ] 设计 GameKee token 的本地保管与过期处理方案（Open Question 1 子问题）
 
 ## Phase 1 · 数据层 + Box 导入（MVP-1）
 
 - 数据：构建 `dataset/<gameVersion>.json`（先做 `chars / costumes / skills / buffs / battleDefault / hunts / raids / bossParts / battleDecks` 的必要子集）+ schema 校验脚本
-- Box：内部模型 + GameKee 练度适配器（若接口确认）+ 手动编辑 + JSON 导入导出
-- 验收：给定 uid 能拉到 box 并可视化（角色/服装/突破/潜能/觉醒/装备）；数据校验 0 报错
+- Box：内部模型 + GameKee 练度适配器（`myRoleList` → 内部模型；`name_code`/`role_id` 与数据表的映射）+ 手动编辑 + JSON 导入导出
+- 验收：给定 GameKee token 能拉到 box 并可视化（角色/服装/突破/潜能数量/觉醒/装备/面板）；数据校验 0 报错
 
 ## Phase 2 · 规则引擎 + 手动排轴（MVP-2）
 

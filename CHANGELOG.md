@@ -16,3 +16,11 @@
 
 ### 决策
 - D-001 ~ D-006 见 `docs/05-decisions.md`：PVE 排轴定位、自建版本化数据集、box 来源优先级、自研引擎、借鉴排轴存档格式、纯静态 + Worker。
+
+### GameKee 个人 box 接口打通（同日追加）
+- 确认 `POST /v1/userBindGameUser/getOtherGameUserInfoByGameUid`（公开，body `{game_uid, game_id:50118}`）只返回总战斗力、收藏率与 2 个展示位角色，不够排轴。
+- 打通需登录态（`Access-Token: <userToken>`）的完整 box 接口：
+  - `POST /v1/protected/userBindGameUser/myRoleList` → 75 角色 / 123 套服装（含角色等级、服装突破 `level 0~5`、`potentialNum`/`skill_potential_num`、`extra_info.awakeInfo` 刻印觉醒、`extra_info.equipmentList` 装备词条、最终面板 `physicalDamage` 等）；
+  - `roleInfo`（按 `id` 查详情）、`myBattleList`（游戏内保存阵容，含 `name_code/level/sequence`）、`myGameUserList`、`refresh`、`info`；`myEquipment` 本账号返回 null。
+- 写入 `docs/03-data-sources.md` 1.3 节（认证、接口表、`Role`/`extra_info` 字段说明、产品侧凭据注意事项），新增脱敏样例 `samples/gamekee-roster.sample.json`；更新 `docs/01-landscape.md`、`docs/04-roadmap.md`、`docs/05-decisions.md`（D-003 更新、Open Question 1 已解决并新增映射表问题）与 README。
+- 遗留：潜能只有数量无具体节点；`role_id`/`name_code` 与原始数据表的映射待建；token 本地保管与过期方案待定。

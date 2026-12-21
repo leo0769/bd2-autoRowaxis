@@ -131,5 +131,8 @@ GET https://www.gamekee.com/v1/bdRoster/query-role-list-json?uid={uid}
 → { "json_url": "//api-cdn.gamekee.com/wiki2.0/pro/50118/bd2roles/data.json?v=..." }
 ```
 
-- 返回的是**全量图鉴字典**（`{role:[{star,children:[...]},{...}], pet:[...]}`，88 个 `role`，每个带 `skin[]`，`skin` 含技能、潜力、爆发文案、评级等），`is_having` 全为 `false` —— **不是个人持有数据**。
-- 个人 box 的具体接口尚未定位（详见 03 文档「待办」）。获取方式：在浏览器打开练度页 → F12 → Network → Fetch/XHR → 刷新页面 → 抓出返回个人练度的那条请求。
+- 返回的是**全量图鉴字典**（`{role:[{star,children:[...]},{...}], pet:[...]}`，88 个 `role`，每个带 `skin[]`，`skin` 含技能、潜力、爆发文案、评级等），`is_having` 全为 `false` —— **不是个人持有数据**（字典用途，不是 box）。
+- **个人 box 接口已打通**（2026-12-21，详见 03 文档 1.3 节）：
+  - 公开总览：`POST /v1/userBindGameUser/getOtherGameUserInfoByGameUid`（body `{game_uid, game_id:50118}`）→ 总战斗力、收藏率、两个展示位角色；不够排轴。
+  - 本人完整 box：`POST /v1/protected/userBindGameUser/myRoleList`（带 `Access-Token: <userToken>` 登录态）→ 75 个角色 / 123 套服装，含角色等级、服装突破 `level(0~5)`、潜能数量、`awakeInfo` 刻印觉醒、`equipmentList` 装备词条与最终面板；另有 `roleInfo`、`myBattleList`（游戏内保存阵容）、`myGameUserList`、`refresh` 等。
+  - 结论：**GameKee 练度可以作为排轴工具的 box 输入源**，但完整明细需要用户提供自己的 GameKee 登录 token（JWT，会过期），且属于第三方非官方接口，需要在产品上做合规提示与降级方案（手动编辑 / JSON 导入）。
