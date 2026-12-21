@@ -114,6 +114,8 @@ POST https://www.gamekee.com/v1/protected/userBindGameUser/info          body: {
 - 注意：`extra_info`、`char_buff` 等是**字符串套 JSON**；`myRoleList` 返回体约 340KB（75 角色），字段多、命名不统一（`potentialNum` vs `costume_items[].potential_num`）。
 - 结构化样例（脱敏、字段齐全）见 [samples/gamekee-roster.sample.json](../samples/gamekee-roster.sample.json)。
 
+**实测口径（2026-12-21，某真实账号）**：`myRoleList` 返回 75 角色 / 123 条 `costume_items` / 86 件装备 / 0 条解析告警；服装突破分布 +0:50、+1:16、+2:10、+3:2、+4:3、+5:42；仅 1 个角色有刻印觉醒（10/10/10）。与公开概览接口同号数据不一致（概览 `character_num=79`、`fashion_num=110`、`full_of_broken=41`），**排轴一律以 `myRoleList` 明细为准**，口径差异待查。
+
 #### 1.3.4 产品侧注意
 
 - **凭据处理**：用户的 `userToken` 只应留在本地（浏览器内存/localStorage 可选），**不上传我们的任何服务器、不进日志、不进仓库**；过期后要求用户重新登录获取。

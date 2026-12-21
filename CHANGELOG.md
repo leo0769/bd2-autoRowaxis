@@ -41,3 +41,10 @@
 ### Box 导入指南
 - 新增 `docs/06-box-import-guide.md`：GameKee 练度页 → F12 控制台一行取数（`myRoleList` 响应 `copy()` 到剪贴板）→ 粘贴进工具「解析下方文本」；备选 Network 面板手动复制 / curl；附常见报错与安全提醒。
 - 页面「1. 导入 box」内嵌可折叠的「怎么从 GameKee 拿到这段 JSON？」指引；README 文档表加入指南链接。
+
+### 真实 box.json 回归（本地测试，数据不入库）
+- 用用户的 GameKee `myRoleList` 导出 `box.json`（`{code:0,msg,data:[...]}`，约 416KB）实测解析：**75 角色 / 123 套服装 / 0 warnings**；
+  - 服装突破分布：+0:50、+1:16、+2:10、+3:2、+4:3、+5:42（满破 42、高破 47）；
+  - 装备 86 件（55 角色有装备，20 角色无装备）；潜能+技能潜能计数合计 294；
+  - 刻印觉醒：1 人 10/10/10，其余 74 人 0/0/0；属性分布 水15 风17 火11 暗17 光15。
+- 与 GameKee 概览接口（`getOtherGameUserInfoByGameUid`）口径存在差异：概览 `character_num=79`、`fashion_num=110`、`full_of_broken=41` vs `myRoleList` 的 75 / 123 / 42 —— 待对齐统计口径（可能：概览含未入 myRoleList 的角色、服装计数去重/含图鉴口径不同），排轴以 `myRoleList` 的角色×服装明细为准。
