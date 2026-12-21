@@ -11,13 +11,26 @@
 
 **遗留**
 - [ ] 确定项目名称、License
-- [ ] 设计 GameKee token 的本地保管与过期处理方案（Open Question 1 子问题）
+- [x] ~~GameKee token 方案~~ → 已定：先 JSON 导入，token 直连拉取后置为可选增强（D-008）
 
-## Phase 1 · 数据层 + Box 导入（MVP-1）
+## Phase 1 · 数据层 + Box 导入（MVP-1，进行中 · 魔兽追踪者 + JSON 导入）
 
-- 数据：构建 `dataset/<gameVersion>.json`（先做 `chars / costumes / skills / buffs / battleDefault / hunts / raids / bossParts / battleDecks` 的必要子集）+ schema 校验脚本
-- Box：内部模型 + GameKee 练度适配器（`myRoleList` → 内部模型；`name_code`/`role_id` 与数据表的映射）+ 手动编辑 + JSON 导入导出
-- 验收：给定 GameKee token 能拉到 box 并可视化（角色/服装/突破/潜能数量/觉醒/装备/面板）；数据校验 0 报错
+已定：首个玩法 = 魔兽追踪者（D-007）；box 入口 = JSON 导入，token 拉取后置（D-008）。
+
+**Box 导入（已上线）**
+- [x] 工程脚手架：Vite + React + TypeScript + Vitest（`npm run dev` / `npm test` / `npm run build`）
+- [x] 内部 Box 模型 `src/box/types.ts`
+- [x] GameKee 解析器 `src/box/gamekee.ts`：接受 `{code,msg,data:Role[]}` / `Role[]` / 单条 `Role` / 已规范化 Box；解包 `extra_info`；`costumeList` 缺失回退 `costume_items`；输出 warnings；规范化导出
+- [x] 页面 `src/App.tsx`：文件/粘贴/脱敏示例导入，概览（角色/服装/突破分布/满破/高破/觉醒/装备），搜索与属性筛选，角色展开（服装突破与潜能、装备词条、面板、刻印），导出规范化 box JSON
+- [x] 单元测试 7 项（`src/box/gamekee.test.ts`）通过；类型检查与生产构建通过
+- [ ] 手动编辑（补录潜能节点等）
+
+**数据层（待做）**
+- [ ] `scripts/build-dataset.mjs`：从原始 `game.json` 抽魔兽追踪者子集（`chars / costumes / skills / buffs / costumeBursts / costumeNodes / hunts / bossParts / battleDecks / battleDefault`）+ `schemaVersion` + 外键校验
+- [ ] GameKee ↔ 数据表映射：`costumeList[].id == costumes.id`（已验证）；`uniqueCharId` 由服装的 `useUniqueCharId` 反查；`name_code` 映射单独建表
+- [ ] 附上数据版本号与校验告警
+
+**验收**：导入 GameKee `myRoleList` JSON 能可视化 box（已达成，待用真实数据全量回归）；数据集校验 0 报错（待做）。
 
 ## Phase 2 · 规则引擎 + 手动排轴（MVP-2）
 

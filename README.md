@@ -4,7 +4,7 @@
 
 > 输入你的 box（已拥有服装 / 突破 / 潜能 / 觉醒刻印 / 装备 / 图鉴加成）与目标首领，输出逐回合行动轴、伤害预估与差异解释，可导出、可分享。
 >
-> 当前阶段：**立项 + 生态调研完成**，尚未开始编码。
+> 当前阶段：**Phase 1 进行中** —— 已定「魔兽追踪者优先 + box 用 JSON 导入」；Box 导入原型可用（GameKee `myRoleList` JSON → 可视化 box），数据层与排轴引擎未开始。
 
 ## 文档
 
@@ -17,6 +17,18 @@
 | [docs/04-roadmap.md](docs/04-roadmap.md) | 分阶段路线图与验收标准 |
 | [docs/05-decisions.md](docs/05-decisions.md) | 决策记录与待决问题 |
 | [CHANGELOG.md](CHANGELOG.md) | 项目进展流水 |
+
+## 快速开始（Box 导入原型）
+
+```bash
+npm install
+npm run dev      # 打开本地页面，选择/粘贴 GameKee myRoleList 的 JSON，或点「载入脱敏示例」
+npm test         # Box 解析器单元测试（Vitest）
+npm run build    # 类型检查 + 生产构建
+```
+
+导入方法：把 GameKee 练度接口 `POST /v1/protected/userBindGameUser/myRoleList` 的响应保存为 `.json`，在页面里选择文件或直接粘贴即可。所有解析都在本地浏览器完成，不上传任何数据。
+脱敏结构样例：`samples/gamekee-roster.sample.json`；字段说明见 [docs/03-data-sources.md](docs/03-data-sources.md) 1.3 节。
 
 ## 结论先行
 

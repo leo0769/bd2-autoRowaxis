@@ -1,0 +1,31 @@
+{
+  "name": "bd2-autorowaxis",
+  "version": "0.1.0",
+  "private": true,
+  "description": "《棕色尘埃 2》按 box 自动排轴的 PVE 工具（魔兽追踪者优先）",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "dataset": "node scripts/build-dataset.mjs"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/leo0769/bd2-autoRowaxis.git"
+  },
+  "dependencies": {
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.3.1",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
+  }
+}

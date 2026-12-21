@@ -40,14 +40,27 @@
 - **理由**：无运维、隐私友好、可离线单文件打包；分享用 URL/JSON 即可。
 - **影响**：跨设备同步不可用；分享功能需另行设计（如 gist / 压缩链接）。
 
+## D-007 首个目标玩法：魔兽追踪者（Fiend Hunt）
+
+- **决定**（2026-12-21，用户拍板）：Phase 1–3 先做魔兽追踪者；公会联合战放到 Phase 4。
+- **理由**：3×4 棋盘、最多 5 个行动位、回合短（`spStart:20 / spTurn:5` 等字段在 `hunts` 表），社区教程多、验证样本多，适合先跑通「数据 → 规则 → 排轴」闭环。
+- **影响**：数据集先抽 `chars / costumes / skills / buffs / costumeBursts / costumeNodes / hunts / bossParts / battleDecks` 的魔兽追踪者子集；引擎/求解器先只支持 3×4 棋盘。
+
+## D-008 Box 导入：先做 JSON 导入，GameKee token 拉取后置
+
+- **决定**（2026-12-21，用户拍板）：MVP-1 的 box 入口是「导入 JSON」——用户把 GameKee `myRoleList` 接口响应保存成 `.json`（或直接粘贴文本）导入；解析在本机浏览器完成，不上传。GameKee `Access-Token` 直连拉取作为后续可选增强（快捷模式），不是前置条件。
+- **理由**：零凭据托管、最安全、实现简单；GameKee 接口非官方，不把产品可用性绑在它上面。
+- **实现**：`src/box/types.ts`（内部模型）、`src/box/gamekee.ts`（解析 `{code,msg,data:Role[]}` / `Role[]` / 单条 `Role` / 已规范化 Box，`extra_info` 字符串解包，`costumeList` 缺省回退 `costume_items`）、`src/App.tsx`（导入/概览/筛选/角色卡片/导出规范化 JSON）。
+- **验收**：`npm test`（7 项单测）通过；`npm run build` 通过；浏览器加载脱敏样例可展示角色/服装/突破/潜能数量/刻印/装备/面板。
+
 ---
 
 ## Open Questions（待决）
 
-1. ~~**GameKee 个人练度接口**是什么？~~ **已解决（2026-12-21）**：见 `docs/03-data-sources.md` 1.3 节；`myRoleList` 返回全量 box（角色/服装突破/潜能数量/刻印觉醒/装备词条/面板）。遗留子问题：**用户怎么交 token 最顺手又安全**（粘贴 token 字符串 / 引导登录 / 只导 JSON 文件）？
-2. 首个目标玩法选哪一个：魔兽追踪者 vs 公会联合战？（倾向魔兽：棋盘小、回合短、社区教程多）
+1. ~~**GameKee 个人练度接口**是什么？~~ **已解决（2026-12-21）**：见 `docs/03-data-sources.md` 1.3 节；`myRoleList` 返回全量 box（角色/服装突破/潜能数量/刻印觉醒/装备词条/面板）。token 方案按 D-008 后置（先 JSON 导入）。
+2. ~~首个目标玩法选哪一个？~~ **已决（D-007）**：先做魔兽追踪者。
 3. 数据管线走哪条：自解客户端资源 / 与开源私服协作 / 自录 + 社区维护？
 4. 暴击与随机目标的默认策略设成什么？（倾向"期望伤害"为主，可选"必暴/不暴"复现）
 5. 是否需要兼容导入 `bd2sim-formation` 与 `Browndust2-battletools` 的存档？（倾向：是）
 6. License 与项目名：待定。
-7. GameKee box 的 `role_id` / `name_code` 与原始数据表 `chars.id` / `costumes.id` 的映射表怎么建与维护？（GameKee 用的是"内容 id-皮肤序号"体系，需要一次对表与校验）
+7. GameKee box 的 `role_id` / `name_code` 与原始数据表 `chars.id` / `costumes.id` 的映射表怎么建与维护？（已确认 `costumeList[].id` 直接等于 `costumes.id`，`uniqueCharId` 可由服装反查；`name_code` 需另建映射，见 03 文档）

@@ -120,6 +120,14 @@ POST https://www.gamekee.com/v1/protected/userBindGameUser/info          body: {
 - 若不想让用户交 token：备选是「手动编辑 + 导入 JSON」模式（把 `myRoleList` 的响应保存为文件导入）。
 - GameKee 随时可能变更接口/加验证码/限流：适配器要做降级与明确报错；接口仅用于读取玩家自己的数据。
 
+#### 1.3.5 GameKee ID ↔ 原始数据表 ID（抽样验证）
+
+- **服装**：GameKee `extra_info.costumeList[].id`（以及 `designId`）**等于**原始数据表 `costumes.id`。验证：GameKee 拉德尔 4 套服装 id `102/104/105/101`（孤独生还者 / 复仇的誓言 / 暗黑骑士 / 草药猎人）对应 `game.json` 的 `costumes` id `102/104/105/101`（孤獨的生存者 / 復仇的誓約 / 暗黑騎士 / 草藥獵人）——**数值 id 一致，名称简繁不同**。
+- **角色**：GameKee `role_id` / `extra_info.charInfo.id` 与 `chars.id` 的关系不稳定（示例：席比雅 `role_id=100`，而 `game.json` 中 `chars` id `100..104` 均为席比雅、`uniqueCharId=10`；拉德尔 `role_id=12`，`game.json` 中 `chars` id `10..14`、`uniqueCharId=1`）。**稳妥做法**：由该角色任意一套服装 id → `costumes[id].useUniqueCharId` → `chars.uniqueCharId`，不要直接拿 `role_id` 当 `chars.id`。
+- **`costume_items[].name_code`（如 `593531-2`）**：GameKee 的「内容 id-皮肤序号」体系，≠ 游戏 id；需要单独映射表（可用 GameKee 字典 `data.json` 的 `skin[].name_code ↔ skin[].id` 对照，待建）。
+- **`char_buff`**：`[{isPercent, statType, statValue}]`，为羁绊/收藏类加成，`statType` 编号与原始表 `statType` 的对应关系待确认。
+- **潜能**：只有数量（`potentialNum` / `skill_potential_num`），没有点亮的具体节点 id；要与原始表 `costumeNodes` 对齐需用户补选或做假设。
+
 ### 1.4 其它 GameKee 内容接口（备查）
 
 - `GET /v1/content/detail/{content_id}` → `data.content_cdn` 等字段，再拉 CDN JSON；《bd2-assistant》的 `scraper/fetch_all.py` 即此路线抓角色/服装/推荐阵容/装备图鉴。

@@ -24,3 +24,16 @@
   - `roleInfo`（按 `id` 查详情）、`myBattleList`（游戏内保存阵容，含 `name_code/level/sequence`）、`myGameUserList`、`refresh`、`info`；`myEquipment` 本账号返回 null。
 - 写入 `docs/03-data-sources.md` 1.3 节（认证、接口表、`Role`/`extra_info` 字段说明、产品侧凭据注意事项），新增脱敏样例 `samples/gamekee-roster.sample.json`；更新 `docs/01-landscape.md`、`docs/04-roadmap.md`、`docs/05-decisions.md`（D-003 更新、Open Question 1 已解决并新增映射表问题）与 README。
 - 遗留：潜能只有数量无具体节点；`role_id`/`name_code` 与原始数据表的映射待建；token 本地保管与过期方案待定。
+
+### 决策落定：魔兽追踪者优先 + Box 走 JSON 导入
+- D-007：首个目标玩法定为**魔兽追踪者**（3×4 棋盘、5 行动位；Phase 1–3 不做公会联合战）。
+- D-008：box 入口定为 **JSON 导入**（GameKee `myRoleList` 响应文件/粘贴文本）；GameKee token 直连拉取后置为可选增强。
+- 更新 `docs/04-roadmap.md`（Phase 1 进行中清单）、`docs/05-decisions.md`（D-007/D-008、Open Questions 1/2 关闭）、`docs/03-data-sources.md` 1.3.5 节（GameKee id ↔ 原始数据表 id 抽样验证：`costumeList[].id == costumes.id`，`uniqueCharId` 经服装反查，`role_id` 不直接对齐）。
+
+### Phase 1 代码：Box 导入原型（Vite + React + TypeScript + Vitest）
+- 脚手架：`package.json` / `tsconfig.json` / `vite.config.ts` / `index.html` / `src/main.tsx` / `src/styles.css`。
+- `src/box/types.ts`：内部 Box 模型（角色/服装/装备/词条/面板/觉醒刻印）与槽位常量。
+- `src/box/gamekee.ts`：`parseGameKeeRoster` 解析 `{code,msg,data:Role[]}` / `Role[]` / 单条 `Role` / 已规范化 Box；解包 `extra_info` 字符串；`costumeList` 缺失时回退 `costume_items`；非法条目跳过并记 `warnings`；`summarizeBox` 统计突破分布/满破/高破/觉醒/装备。
+- `src/App.tsx`：文件选择 / 粘贴 JSON / 载入脱敏示例；概览 chips 与 +0~+5 分布；角色搜索与属性筛选；角色卡片展开显示面板、服装表（突破 ●○、潜能/技能潜能）、装备词条、刻印；导出规范化 box JSON。全程本地处理。
+- 测试：`src/box/gamekee.test.ts` 7 项通过；`tsc --noEmit` 通过；`vite build` 通过（产物 ~234KB JS）。
+- 待做：数据层 `build-dataset.mjs`（魔兽追踪者子集）、手动编辑、真实全量 `myRoleList` 回归。
