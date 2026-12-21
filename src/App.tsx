@@ -5,6 +5,7 @@ import { SLOT_NAMES } from './box/types';
 import sampleRole from '../samples/gamekee-roster.sample.json';
 import HuntPreview from './HuntPreview';
 import AutoPlanner from './AutoPlanner';
+import Skillbook from './Skillbook';
 
 const STAT_LABELS: Array<[keyof BoxCharacter['stats'], string]> = [
   ['physicalDamage', '攻击力'],
@@ -316,6 +317,7 @@ export default function App() {
       )}
 
       <AutoPlanner box={box} />
+      <Skillbook />
       <HuntPreview />
 
       <footer className="muted small footer">

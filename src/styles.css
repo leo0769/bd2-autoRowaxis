@@ -568,3 +568,26 @@ code {
   font-size: 11px;
   color: var(--muted);
 }
+
+.skillbook-list {
+  max-height: 420px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  margin-top: 8px;
+}
+.skill-row {
+  padding: 7px 10px;
+  border-bottom: 1px solid #f0f2f5;
+}
+.skill-row:last-child {
+  border-bottom: none;
+}
+.skill-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  font-size: 13px;
+  margin-bottom: 2px;
+}

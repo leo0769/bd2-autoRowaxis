@@ -11,7 +11,8 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "dataset": "node scripts/build-dataset.mjs",
-    "solve": "tsx scripts/solve-fiend.ts"
+    "solve": "tsx scripts/solve-fiend.ts",
+    "skillbook": "node scripts/build-skillbook.mjs"
   },
   "repository": {
     "type": "git",
