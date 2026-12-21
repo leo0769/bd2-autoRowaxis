@@ -1,6 +1,8 @@
 /** 魔兽追踪者数据子集的类型（对应 scripts/build-dataset.mjs 的输出） */
 
 export interface HuntEntry {
+  /** 等级血量/伤害追加：[levelHealthAdd, levelDamageAdd]（新魔兽按等级给出） */
+  levelAdds?: Record<string, [number, number]>;
   id: number;
   packId?: number;
   deckId: number;
@@ -48,6 +50,13 @@ export interface DatasetChar {
   defaultCostumeId?: number;
   criticalChanceValue?: number;
   criticalDamageRateValue?: number;
+  healthValue?: number;
+  physicalPowerValue?: number;
+  magicPowerValue?: number;
+  physicalDefenseValue?: number;
+  magicDefenseValue?: number;
+  elementPowerValue?: number;
+  elementDefenseValue?: number;
   grade?: number;
   growthgrade?: number;
   charGrowthId?: number;
@@ -64,6 +73,21 @@ export interface DatasetCostume {
   designId?: number;
   attackRangeCount?: number;
   spAttackAddCount?: number;
+}
+
+export interface CharGrowthRow {
+  id: number;
+  charLevelGroupId: number;
+  maxLevel?: number;
+}
+
+export interface CharLevelRow {
+  id: number;
+  groupId?: number;
+  health?: number;
+  physicalPower?: number;
+  magicPower?: number;
+  [key: string]: number | string | undefined;
 }
 
 export interface HuntDeck {
@@ -96,6 +120,8 @@ export interface HuntDataset {
   skills: Record<string, unknown>;
   buffs: Record<string, unknown>;
   hunts: HuntEntry[];
+  charGrowth: Record<string, CharGrowthRow>;
+  charLevels: Record<string, Record<string, CharLevelRow>>;
   bossParts: Record<string, BossPart[]>;
   bossPartRows: Record<string, BossPartRow[]>;
   decks: Record<string, HuntDeck>;

@@ -409,3 +409,162 @@ code {
 .axis-table td {
   vertical-align: top;
 }
+
+.chip-ok {
+  background: #e7f5ec;
+  border-color: #b9e0c8;
+  color: #1f7a4d;
+}
+.chip-warn {
+  background: #fdf3e2;
+  border-color: #f2d5a4;
+  color: #8a5a00;
+}
+.team-tabs {
+  display: flex;
+  gap: 6px;
+  margin: 10px 0 6px;
+  flex-wrap: wrap;
+}
+.team-tab {
+  border: 1px solid var(--border);
+  background: #fff;
+  border-radius: 8px 8px 0 0;
+  padding: 6px 14px;
+  font-size: 13px;
+  cursor: pointer;
+  color: var(--text);
+}
+.team-tab.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+  font-weight: 600;
+}
+.axis-scroll {
+  overflow-x: auto;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.axis-grid {
+  display: grid;
+  gap: 6px;
+  padding: 8px;
+  min-width: 640px;
+  background: #fbfcfd;
+}
+.axis-corner {
+  display: flex;
+  align-items: center;
+  padding: 4px 6px;
+  font-size: 11px;
+}
+.axis-col-head {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  background: #fff;
+  padding: 6px 8px;
+  position: relative;
+}
+.order-badge {
+  position: absolute;
+  top: -6px;
+  left: -6px;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+  font-size: 11px;
+  font-weight: 700;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.unit-name {
+  font-weight: 600;
+  font-size: 13px;
+  padding-left: 10px;
+}
+.axis-round-head {
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+  background: #fff;
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.round-no {
+  font-weight: 700;
+  font-size: 14px;
+  color: var(--accent);
+}
+.axis-cell {
+  border-radius: 8px;
+  padding: 6px 8px;
+  border: 1px solid var(--border);
+  background: #fff;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-height: 54px;
+  justify-content: center;
+}
+.axis-cell.skill {
+  background: #fff4ed;
+  border-color: #efc7b0;
+}
+.axis-cell.basic {
+  background: #f4f6f8;
+}
+.axis-cell.idle {
+  border-style: dashed;
+  background: transparent;
+}
+.axis-cell.invalid {
+  background: #fdecea;
+  border-color: #f3c1bd;
+}
+.cell-tags {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+}
+.act-badge {
+  font-size: 10px;
+  padding: 0 5px;
+  border-radius: 4px;
+  border: 1px solid transparent;
+  line-height: 16px;
+  white-space: nowrap;
+}
+.act-badge.skill {
+  background: var(--accent);
+  color: #fff;
+}
+.act-badge.basic {
+  background: #dde2e8;
+  color: #3e4757;
+}
+.act-badge.invalid {
+  background: var(--err);
+  color: #fff;
+}
+.burst-badge {
+  font-size: 10px;
+  color: var(--muted);
+  border: 1px dashed #cfd5dd;
+  border-radius: 4px;
+  padding: 0 4px;
+  line-height: 15px;
+}
+.cell-label {
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.35;
+}
+.cell-meta {
+  font-size: 11px;
+  color: var(--muted);
+}

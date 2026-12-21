@@ -9,6 +9,8 @@ export interface BattleConfig {
   spCap: number;
   /** 总回合数 */
   rounds: number;
+  /** 普攻恢复的 SP（游戏规则默认 1；0 可关闭） */
+  basicSpGain?: number;
 }
 
 export interface PlanStep {
@@ -28,6 +30,10 @@ export interface ActionLog {
   costumeId: number | null;
   label: string;
   spCost: number;
+  /** SP 变化：技能为负（消耗），普攻为正（回复）；非法动作 0 */
+  spDelta: number;
+  /** 爆发等级（v0 未建模，恒为 0） */
+  burst: number;
   damage: number;
 }
 
@@ -63,6 +69,7 @@ export function findSkill(unit: UnitDef, costumeId: number) {
  */
 export function simulateBattle(units: UnitDef[], plan: Plan, cfg: BattleConfig): BattleResult {
   const errors: string[] = [];
+  const basicSpGain = cfg.basicSpGain ?? 0;
   const cooldowns = new Map<string, number>();
   const unitDamage = units.map(() => 0);
   const roundLogs: RoundLog[] = [];
@@ -97,6 +104,8 @@ export function simulateBattle(units: UnitDef[], plan: Plan, cfg: BattleConfig):
           costumeId: step.costumeId,
           label: '重复行动（已忽略）',
           spCost: 0,
+          spDelta: 0,
+          burst: 0,
           damage: 0,
         });
         continue;
@@ -108,6 +117,8 @@ export function simulateBattle(units: UnitDef[], plan: Plan, cfg: BattleConfig):
         roundDamage += dmg;
         totalDamage += dmg;
         unitDamage[step.unit] = (unitDamage[step.unit] ?? 0) + dmg;
+        const gain = Math.min(basicSpGain, cfg.spCap - sp);
+        sp += gain;
         actions.push({
           unit: step.unit,
           unitName: unit.name,
@@ -115,6 +126,8 @@ export function simulateBattle(units: UnitDef[], plan: Plan, cfg: BattleConfig):
           costumeId: null,
           label: '普攻',
           spCost: 0,
+          spDelta: gain,
+          burst: 0,
           damage: dmg,
         });
         continue;
@@ -130,6 +143,8 @@ export function simulateBattle(units: UnitDef[], plan: Plan, cfg: BattleConfig):
           costumeId: step.costumeId,
           label: `未知服装 ${step.costumeId}`,
           spCost: 0,
+          spDelta: 0,
+          burst: 0,
           damage: 0,
         });
         continue;
@@ -144,6 +159,8 @@ export function simulateBattle(units: UnitDef[], plan: Plan, cfg: BattleConfig):
           costumeId: step.costumeId,
           label: `${skill.costumeName} 冷却中`,
           spCost: 0,
+          spDelta: 0,
+          burst: 0,
           damage: 0,
         });
         continue;
@@ -157,6 +174,8 @@ export function simulateBattle(units: UnitDef[], plan: Plan, cfg: BattleConfig):
           costumeId: step.costumeId,
           label: `${skill.costumeName} SP 不足`,
           spCost: 0,
+          spDelta: 0,
+          burst: 0,
           damage: 0,
         });
         continue;
@@ -175,6 +194,8 @@ export function simulateBattle(units: UnitDef[], plan: Plan, cfg: BattleConfig):
         costumeId: step.costumeId,
         label: `${skill.costumeName} +${skill.level}`,
         spCost: skill.sp,
+        spDelta: -skill.sp,
+        burst: 0,
         damage: dmg,
       });
     }
@@ -202,6 +223,7 @@ export function basicOnlyPlan(units: UnitDef[], rounds: number): Plan {
 export function greedyPlan(units: UnitDef[], cfg: BattleConfig): Plan {
   const plan: Plan = [];
   const cooldowns = new Map<string, number>();
+  const basicSpGain = cfg.basicSpGain ?? 0;
   let sp = 0;
 
   for (let r = 1; r <= cfg.rounds; r++) {
@@ -224,6 +246,7 @@ export function greedyPlan(units: UnitDef[], cfg: BattleConfig): Plan {
         if (best.cooldown > 0) cooldowns.set(skillKey(u.index, best.costumeId), best.cooldown);
         roundPlan.push({ unit: u.index, costumeId: best.costumeId });
       } else {
+        sp = Math.min(cfg.spCap, sp + basicSpGain);
         roundPlan.push({ unit: u.index, costumeId: null });
       }
     }

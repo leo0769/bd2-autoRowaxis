@@ -69,3 +69,15 @@
   - 魔兽 #1 暗食鬼（SP 20/+5）：求解器 885,608 ｜贪心 867,568 ｜纯普攻 357,409（+147.8%）。
 - 文档：`docs/02-architecture.md` 新增 §8（v0 假设清单与代码结构）、`docs/04-roadmap.md` Phase 2/3 更新、`docs/05-decisions.md` 新增 D-010（v0 透明估算模型）与 D-011（求解器设计），Open Question 4 结论写入、新增 Open Question 8（待校准项：真实公式/SP 上限/冷却语义/系数口径/战报）。
 - 注意：v0 未建模 buff/debuff、连锁、属性克制（只用自身 elementDamage）、站位命中、首领部位/阶段与机制，数字仅用于同模型横向比较。
+
+### 第二轮修正：等级测伤 + 可视化轴 + 普攻回SP + 多队结构（v0.2）
+- 数据集扩展：`chars` 增加基础属性（healthValue/physicalPowerValue/magicPowerValue/防御/属性等），新增 `charGrowth`、`charLevels`；重建 `public/dataset/2.41.12.json`（7.13MB，errors 0）。
+- 新增 `src/engine/boss.ts`：`computeBossHp`（客户端等级血量公式，含 3 位有效数字与 `levelAdds`）、`huntMaxLevel`、`defaultHuntConfig`（rounds=10 ← deathTimeStartTurnPvE−1；spCap=20 ← battleDefault.spMaxCount；spStart/spTurn 取 hunt；basicSpGain=1）。
+- 引擎：`BattleConfig.basicSpGain`（普攻 +1 SP，模拟/贪心/DFS 同步）；`ActionLog` 增加 `spDelta`、`burst`（v0=0 预留）；`solveMultiTeam`（1→2→3 队、队员不重复、每队独立 10 回合）。
+- 页面 `AutoPlanner` 重做：删除「回合数 / SP 上限」输入，改为「魔兽 + 等级(1..maxLevel) + 队伍数(1~3)」；上方显示 Boss 血量与测伤结论（可击杀/第几队 T 几 / 剩余%）；轴改为网格：列=出手顺序 1~5（角色/属性/单段），行=回合（SP 起止、本轮、累计），格=「技/普」徽标 + 服装名+突破 + SP + 伤害 + 「爆 0」位；支持队伍 1/2/3 页签。
+- CLI 更新：`npm run solve -- <box.json> [huntId=79] [level=1] [teamCount=1] [beam=40]`。
+- 测试：新增 `src/engine/boss.test.ts` 8 项（3位有效数字、#79 Lv1~5 血量 772000/16911200/172011600/2070012300/9000000013200、#1 多级血量与单调性、defaultHuntConfig、普攻回 SP/上限、多队不重复与合计）；全套 **27 项通过**。
+- 真实 box 实测（v0 估算）：
+  - #79 GNR-GH01（暗）Lv.1：Boss 血量 772,000；1 队 10 回合伤害 1,004,421 → **可击杀（第 1 队 T8）**；贪心 950,239 / 纯普攻 357,409。
+  - #79 Lv.4：Boss 血量 2,070,012,300；3 队合计 1,301,787（仅 0.06%）→ 未击杀 —— 暴露 v0 数值远低于实战，需校准。
+- 多队说明：按官方规则「最多 3 队、1→2→3 顺序、替换过的队不可再用」做结构近似；v0 未建模换队限制/场上残留领域/阵亡/Boss 机制，仅供参考。

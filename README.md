@@ -4,7 +4,7 @@
 
 > 输入你的 box（已拥有服装 / 突破 / 潜能 / 觉醒刻印 / 装备 / 图鉴加成）与目标首领，输出逐回合行动轴、伤害预估与差异解释，可导出、可分享。
 >
-> 当前阶段：**Phase 2/3 原型已跑通** —— box JSON 导入、魔兽追踪者数据子集、规则引擎 v0、基于 box 的自动排轴（Beam Search）都已可用并带测试；v0 伤害模型为**透明估算**（非实机伤害，待战报校准）。
+> 当前阶段：**Phase 2/3 原型 v0.2** —— box JSON 导入、魔兽数据子集、规则引擎 v0、**选魔兽+等级 → 测伤 + 自动排轴**（可视化轴网格、1~3 队结构、普攻回 SP、Boss 等级血量公式）已可用并带 27 项测试；v0 伤害为**透明估算**（未建模爆发/增益/连锁/站位/Boss 机制，数值远低于实战，待校准）。
 
 ## 文档
 
@@ -26,10 +26,10 @@ npm install
 npm run dev      # 打开本地页面，选择/粘贴 GameKee myRoleList 的 JSON，或点「载入脱敏示例」
 npm test         # Box 解析器单元测试（Vitest）
 npm run build    # 类型检查 + 生产构建
-npm run solve -- <box.json> 79 10 30 40   # 用 box 给魔兽 #79 自动排 10 回合轴（CLI，v0 估算）
+npm run solve -- <box.json> 79 1 3 40   # 用 box 给魔兽 #79 Lv.1 排 3 队轴（CLI，v0 估算）
 ```
 
-页面里导入 box 后，第 5 节「魔兽追踪者 · 自动排轴」选魔兽/回合数/SP 上限即可一键出轴。v0 口径见 `docs/02-architecture.md` §8。
+页面里导入 box 后，第 5 节「魔兽追踪者 · 自动排轴 / 测伤」选魔兽 + 等级（+队伍数）即可出轴：显示 Boss 血量、能否击杀（第几队第几回合）、逐回合「出手顺序 1~5」可视化网格（技能/普攻、服装与突破、SP、伤害、爆发位）。v0 口径与假设见 `docs/02-architecture.md` §8。
 
 导入方法：把 GameKee 练度接口 `POST /v1/protected/userBindGameUser/myRoleList` 的响应保存为 `.json`，在页面里选择文件或直接粘贴即可。所有解析都在本地浏览器完成，不上传任何数据。
 脱敏结构样例：`samples/gamekee-roster.sample.json`；字段说明见 [docs/03-data-sources.md](docs/03-data-sources.md) 1.3 节。

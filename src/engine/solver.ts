@@ -77,7 +77,9 @@ export function solveHunt(allUnits: UnitDef[], opts: SolverOptions): SolvedAxis 
     spTurn: opts.spTurn,
     spCap: opts.spCap,
     rounds: opts.rounds,
+    basicSpGain: opts.basicSpGain ?? 0,
   };
+  const basicGain = cfg.basicSpGain ?? 0;
 
   const team = selectTeam(allUnits, teamSize);
   if (team.length === 0) {
@@ -141,9 +143,9 @@ export function solveHunt(allUnits: UnitDef[], opts: SolverOptions): SolvedAxis 
         const u = team[unitIdx]!;
         const baseOff = layout.offsets[unitIdx]!;
 
-        // 选项 1：普攻
+        // 选项 1：普攻（回复 SP）
         steps.push({ unit: unitIdx, costumeId: null });
-        dfs(unitIdx + 1, sp, cds, roundDamage + u.basic.damage);
+        dfs(unitIdx + 1, Math.min(cfg.spCap, sp + basicGain), cds, roundDamage + u.basic.damage);
         steps.pop();
 
         // 选项 2..：候选伤害技能（冷却已好且 SP 足够）
@@ -186,4 +188,45 @@ export function solveHunt(allUnits: UnitDef[], opts: SolverOptions): SolvedAxis 
     baselines: { basicOnly, greedy: greedyRes.totalDamage },
     nodesEvaluated,
   };
+}
+
+
+export interface MultiTeamOptions extends SolverOptions {
+  /** 最多使用的队伍数（魔兽追踪者最多 3 队） */
+  teamCount?: number;
+}
+
+export interface MultiTeamResult {
+  teams: SolvedAxis[];
+  /** 各队累计伤害（按出场顺序） */
+  cumulativeDamage: number[];
+  totalDamage: number;
+}
+
+/**
+ * 多队自动排轴（v0 近似）：
+ * - 队伍按 1→2→3 顺序出场，队员互不重复（每队最多 teamSize 人）；
+ * - 每队独立从 hunt.spStart 起步、独立结算 SP/冷却，各自最多跑 cfg.rounds 回合；
+ * - 未建模「换队后上一队不可再用」「场上残留增益/领域」「阵亡」等实战机制，仅用于结构展示与粗估。
+ */
+export function solveMultiTeam(allUnits: UnitDef[], opts: MultiTeamOptions): MultiTeamResult {
+  const teamCount = Math.max(1, Math.min(3, opts.teamCount ?? 1));
+  const teamSize = opts.teamSize ?? 5;
+  const used = new Set<number>();
+  const teams: SolvedAxis[] = [];
+  const cumulativeDamage: number[] = [];
+  let cumulative = 0;
+
+  for (let t = 0; t < teamCount; t++) {
+    const pool = allUnits.filter((u) => !used.has(u.boxIndex));
+    const picked = selectTeam(pool, teamSize);
+    if (picked.length === 0) break;
+    for (const u of picked) used.add(u.boxIndex);
+    const solved = solveHunt(picked, opts);
+    teams.push(solved);
+    cumulative += solved.result.totalDamage;
+    cumulativeDamage.push(cumulative);
+  }
+
+  return { teams, cumulativeDamage, totalDamage: cumulative };
 }

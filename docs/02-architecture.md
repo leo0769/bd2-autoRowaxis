@@ -112,3 +112,20 @@ flowchart LR
 7. **未建模（v0 明确忽略）**：buff/debuff（攻防增减、易伤、连锁、护盾等）、技能倍率随潜能/技能潜能的变化、属性克制关系（仅用了角色自身 `elementDamage` 加成）、站位/攻击范围/击退、首领部位与血线阶段、固定暴击连锁、首领反击/驱散/SP 干扰、暴击随机性（只用期望）。潜能节点与数量、装备词条仅体现在 GameKee 面板里。
 8. **求解**：选队 = 最高单次技能伤害前 5（无伤害技能角色不入队）；每回合每单位按顺序选 [普攻 + 伤害最高的前 2 个可用技能]，DFS 枚举 + 状态去重 `(sp, cds)` + Beam（缺省宽 40）按累计伤害截断；结果交给 `simulateBattle` 复算校验（errors 必须为 0）。
 9. **验收**：`src/engine/engine.test.ts` 8 项（含小规模穷举对照证明 beam 可拿到最优、确定性、SP/冷却约束、选队规则）；全套测试 19 项通过。
+
+### 8.3 2026-12-21 第二轮修正（对齐游戏规则 + 可视化 + 等级测伤）
+
+针对首版反馈（「全是文字」「为什么手填回合数/SP上限」「应该选魔兽等级测伤」）做了以下修正：
+
+1. **SP 上限固定为 20**：来自 `battleDefault.spMaxCount`（全局规则：每场战斗 SP 上限 20），不再由用户输入。
+2. **回合数固定为 10**：`battleDefault.deathTimeStartTurnPvE = 11`（第 11 回合进入死亡时间，尽量在此之前结束），不再由用户输入。
+3. **普攻回 1 SP**：`BattleConfig.basicSpGain = 1`；`simulateBattle` / `greedyPlan` / 求解器 DFS 全部同步（普攻分支 `sp = min(cap, sp + 1)`）。
+4. **选魔兽 + 等级 → Boss 血量（测伤）**：`src/engine/boss.ts` 的 `computeBossHp` 按客户端公式（社区逆向 BD2-PyFlow `monster_hunt_stats`）：
+   - `baseHp = trunc(healthValue × (1 + CharLevelTable[group,1].health))`
+   - `healthMult = 1 + (level−1) × (levelUpHealthRate×0.01) × level^levelUpHealthSlope × stage`
+     （`levelUp = [healthRate, healthSlope, damageRate, damageSlope]`；`level > stage3Level → stage3Ratio`，否则 `> stage2Level → stage2Ratio`，否则 1）
+   - `hp = 向下保留3位有效数字(round(baseHp × healthMult)) + levelAdds[level][0]`
+   - 实测：#79 Lv1 772,000 → Lv4 2,070,012,300；#1 Lv1 6,600 → Lv30 4,560,000,000。数据集补充 `charGrowth` / `charLevels` 与角色基础属性字段（`healthValue` 等）。
+5. **多队 v0 近似**：`solveMultiTeam` 按 1→2→3 队顺序、队员互不重复，每队独立 SP/冷却并各打 10 回合；用于结构展示与粗估（未建模换队限制、场上残留领域/增益、阵亡、Boss 机制）。
+6. **可视化轴**：页面改为「回合 × 出手顺序 1~5」网格：列头 = 顺位 + 角色 + 属性/类型 + 单段伤害；每格 = `技能/普攻` 徽标 + 服装名+突破 + SP 消耗/回复 + 伤害；`爆 0` 标记爆发位（v0 未建模，预留字段 `ActionLog.burst`）；行首 = Tn、SP 起→止、本轮/累计伤害；队伍 1/2/3 页签切换；顶部显示 Boss 血量、是否击杀（第几队 T 几）、剩余血量%、贪心/纯普攻基线与约束错误数。
+7. **仍未建模**：爆发、buff/debuff（含领域）、连锁、站位命中、Boss 机制与生存/阵亡；v0 数值显著低于实战（实测 #79 Lv4 三队合计仅 130 万 vs 血量 20.7 亿），仅可用于同模型横向比较与结构演示。
