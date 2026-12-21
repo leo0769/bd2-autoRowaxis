@@ -3,7 +3,7 @@ import type { Box } from './box/types';
 import { huntDisplayName, loadHuntDataset } from './data/dataset';
 import type { HuntDataset } from './data/types';
 import { defaultHuntConfig, computeBossHp, huntMaxLevel } from './engine/boss';
-import { solveFiendV1, type V1SolveResult } from './engine/v1/solver';
+import { solveFiendAutoMain, type AutoSolveResult } from './engine/v1/solver';
 
 function fmt(n: number): string {
   return Math.round(n).toLocaleString('en-US');
@@ -21,7 +21,7 @@ interface RunResult {
   huntId: number;
   level: number;
   bossHp: number;
-  res: V1SolveResult;
+  res: AutoSolveResult;
 }
 
 export default function AutoPlanner({ box }: { box: Box | null }) {
@@ -70,7 +70,8 @@ export default function AutoPlanner({ box }: { box: Box | null }) {
     try {
       const cfg = defaultHuntConfig(ds, hunt);
       const bossHp = computeBossHp(ds, hunt, safeLevel);
-      const res = solveFiendV1(box.characters, ds, { ...cfg, beamWidth: 16 });
+      const boss = ds.chars.find((c) => c.id === hunt.bossCharId);
+      const res = solveFiendAutoMain(box.characters, ds, { ...cfg, beamWidth: 16, enemyElement: boss?.element });
       setResult({ huntId: hunt.id, level: safeLevel, bossHp, res });
       setActiveTeam(0);
     } catch (e) {
@@ -240,7 +241,7 @@ export default function AutoPlanner({ box }: { box: Box | null }) {
                               <div key={i} className={`axis-cell ${a.kind}`} title={`${a.unitName} ${a.label} 伤害 ${Math.round(a.damage)}`}>
                                 <div className="cell-tags">
                                   <span className={`act-badge ${isSkill ? 'skill' : 'basic'}`}>{isSkill ? '技能' : '普攻'}</span>
-                                  <span className="burst-badge" title="当前版本未建模爆发">爆 0</span>
+                                  <span className="burst-badge" title={a.burst ? '本回合开爆发（额外 SP 换倍率）' : '未开爆发'} style={a.burst ? { background: '#ffe8d6', color: '#b35400', borderColor: '#f0b98a' } : undefined}>{a.burst ? '爆' : '爆 0'}</span>
                                 </div>
                                 <div className="cell-label">{isSkill ? a.label : '普攻'}</div>
                                 <div className="cell-meta mono">
@@ -259,7 +260,7 @@ export default function AutoPlanner({ box }: { box: Box | null }) {
 
               <p className="muted small">
                 读法：队伍页签 = 1 队垫队 / 2 队主队 / 3 队补伤；行 = 全局回合（同一场战斗的时间线），列 = 该队出手顺序；格内标注技能/普攻、SP
-                变化、伤害与施加的配合效果（增益/易伤/领域/SP 充能）；「爆 0」为预留的爆发位（未建模）。
+                变化、伤害与施加的配合效果（增益/易伤/领域/SP 充能/持续伤害/爆发）。
               </p>
             </>
           )}
@@ -269,8 +270,8 @@ export default function AutoPlanner({ box }: { box: Box | null }) {
   );
 }
 
-function groupRounds(rounds: V1SolveResult['rounds']): Array<{ role: V1SolveResult['teams'][number]['role']; from: number; to: number }> {
-  const out: Array<{ role: V1SolveResult['teams'][number]['role']; from: number; to: number }> = [];
+function groupRounds(rounds: AutoSolveResult['rounds']): Array<{ role: AutoSolveResult['teams'][number]['role']; from: number; to: number }> {
+  const out: Array<{ role: AutoSolveResult['teams'][number]['role']; from: number; to: number }> = [];
   for (const r of rounds) {
     const last = out[out.length - 1];
     if (last && last.role === r.teamRole) {

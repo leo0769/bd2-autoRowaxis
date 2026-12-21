@@ -2,22 +2,22 @@
  * 魔兽追踪者自动排轴 / 测伤 CLI（v1 配合模型：定位分队 + 增益/易伤/领域/SP 充能）
  *
  * 用法:
- *   npm run solve -- <box.json> [huntId=79] [level=1] [beam=16]
+ *   npm run solve -- <box.json> [huntId=80] [level=1] [beam=16]
  */
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseGameKeeRoster } from '../src/box/gamekee';
 import type { DatasetIndex, HuntDataset, HuntEntry } from '../src/data/types';
 import { computeBossHp, defaultHuntConfig, huntMaxLevel } from '../src/engine/boss';
-import { solveFiendV1 } from '../src/engine/v1/solver';
+import { solveFiendAutoMain } from '../src/engine/v1/solver';
 
 const args = process.argv.slice(2);
 if (args.length < 1) {
-  console.error('用法: npm run solve -- <box.json> [huntId=79] [level=1] [beam=16]');
+  console.error('用法: npm run solve -- <box.json> [huntId=80] [level=1] [beam=16]');
   process.exit(2);
 }
 const boxPath = resolve(args[0]!);
-const huntId = Number(args[1] ?? 79);
+const huntId = Number(args[1] ?? 80); // 缺省：当前最新一期魔兽（#80 光属性）
 const level = Number(args[2] ?? 1);
 const beamWidth = Number(args[3] ?? 16);
 
@@ -44,12 +44,13 @@ const big = (n: number) => (n >= 1e12 ? `${(n / 1e12).toFixed(2)}万亿` : n >= 
 const ROLE: Record<string, string> = { setup: '垫队', main: '主队', cleanup: '补伤' };
 
 const t0 = Date.now();
-const res = solveFiendV1(box.characters, ds, { ...cfg, beamWidth });
+const res = solveFiendAutoMain(box.characters, ds, { ...cfg, beamWidth, enemyElement: boss?.element });
 const ms = Date.now() - t0;
 
-console.log(`== 魔兽追踪者 #${hunt.id} ${bossName} · Lv.${level}/${maxLevel} · 数据 v${ds.meta.gameVersion} · 模型 v1 估算 ==`);
+console.log(`== 魔兽追踪者 #${hunt.id} ${bossName}（属性 ${boss?.element ?? '?'}） · Lv.${level}/${maxLevel} · 数据 v${ds.meta.gameVersion} · 模型 v1.2 估算 ==`);
 console.log(`规则: 全局 ${cfg.rounds} 回合 · SP 起始 ${cfg.spStart} / 每回合 +${cfg.spTurn} / 上限 ${cfg.spCap} · 普攻 +${cfg.basicSpGain ?? 1} SP · 求解 ${ms}ms`);
 console.log(`Boss 血量: ${fmt(bossHp)}（${big(bossHp)}） · box: ${box.characters.length} 角色 · 主 C: ${res.mainDpsName}（${res.mainDamageType === 'physical' ? '物理' : '魔法'}）`);
+console.log('主 C 候选实测: ' + res.candidates.map((c) => `${c.name}=${big(c.teamTotal)}`).join(' ｜ '));
 
 for (let i = 0; i < res.teams.length; i++) {
   const t = res.teams[i]!;

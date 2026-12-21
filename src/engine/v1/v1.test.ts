@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
 import type { DatasetIndex, HuntDataset } from '../../data/types';
 import type { BoxCharacter } from '../../box/types';
-import { buildTeamsV1, buildUnitsV1, capabilities, parseSkillEffects } from './model';
+import { buildTeamsV1, buildUnitsV1, capabilities, elementAdvantage, parseSkillEffects } from './model';
 import { solveFiendV1 } from './solver';
 import { defaultHuntConfig } from '../boss';
 
@@ -91,8 +91,8 @@ describe('v1 role-based team building', () => {
     mkChar('黎维塔', 9003, { phys: 1000 }, [[3801, 5]]),
     mkChar('黛安娜', 9004, { magic: 1000 }, [[2401]]),
     mkChar('索尼娅', 9005, { magic: 1000 }, [[3901]]),
-    mkChar('补刀A', 9006, { magic: 2000 }, [[68002]]),
-    mkChar('补刀B', 9007, { magic: 1800 }, [[4202]]),
+    mkChar('补刀A', 9006, { magic: 2000 }, [[4202, 5]]),
+    mkChar('补刀B', 9007, { magic: 1800 }, [[4201, 5]]),
   ];
   const units = buildUnitsV1(chars, ds);
   const built = buildTeamsV1(units);
@@ -124,7 +124,7 @@ describe('v1 multi-team solver', () => {
     mkChar('黎维塔', 9003, { phys: 1000 }, [[3801, 5]]),
     mkChar('黛安娜', 9004, { magic: 1000 }, [[2401]]),
     mkChar('索尼娅', 9005, { magic: 1000 }, [[3901]]),
-    mkChar('补刀A', 9006, { magic: 2000 }, [[68002]]),
+    mkChar('补刀A', 9006, { magic: 2000 }, [[4202, 5]]),
   ];
 
   it('垫队 T1 开领域/上易伤，主队随后接手；伤害正数、确定性、时间线单调', () => {
@@ -160,5 +160,116 @@ describe('v1 multi-team solver', () => {
     const mainDpsAction = mainRounds[0]!.actions.find((x) => x.unitName === '主C' && x.kind === 'skill');
     const rawBase = 3000 * (1 + 0.5 * 1.5) * (1 + 0.5) * 5; // 面板裸技能伤害
     expect(mainDpsAction?.damage ?? 0).toBeGreaterThan(rawBase);
+  });
+});
+
+describe('v1.1 DOT + 爆发 + 主C 循环评分', () => {
+  const ds = loadDataset();
+
+  it('解析斐杰双皮的 DOT：禁忌圣诞 200%/6 回合、叛夜 300%/4 回合 + 直伤', () => {
+    const units = buildUnitsV1(
+      [mkChar('斐杰', 680, { magic: 811, critChance: 0.52, critDamage: 0.68, elementDamage: 0.956 }, [[68002, 1], [68001, 0]])],
+      ds,
+    );
+    const fj = units[0]!;
+    const jinji = fj.skills.find((x) => x.costumeId === 68002)!;
+    expect(jinji.dots).toEqual([{ coef: 2, turns: 6 }]);
+    expect(jinji.coefPerHit).toBe(3);
+    expect(jinji.baseDamage).toBeGreaterThan(0);
+    const panye = fj.skills.find((x) => x.costumeId === 68001)!;
+    expect(panye.dots).toEqual([{ coef: 3, turns: 4 }]); // +0 变体 300%/回合
+    const cap = capabilities(fj);
+    expect(cap.maxSkillTotal).toBeGreaterThan(cap.maxDamage); // DOT 计入单技能完整伤害
+    expect(cap.cycleDamage).toBeGreaterThan(0);
+  });
+
+  it('解析爆发档位：纯白圣诞+5 ×2.5 / 1SP；禁忌圣诞+1 至少 +75%', () => {
+    const units = buildUnitsV1(
+      [
+        mkChar('神圣悠丝缇亚', 350, { phys: 2967, critChance: 0.46, critDamage: 4.4768, elementDamage: 0.9 }, [[3502, 5]]),
+        mkChar('斐杰', 680, { magic: 811 }, [[68002, 1]]),
+      ],
+      ds,
+    );
+    const ys = units[0]!.skills[0]!;
+    expect(ys.burst).toBeDefined();
+    expect(ys.burst!.spCost).toBe(1);
+    expect(ys.burst!.multiplier).toBeCloseTo(2.5, 5);
+    const fj = units[1]!.skills[0]!;
+    expect(fj.burst).toBeDefined();
+    expect(fj.burst!.multiplier).toBeGreaterThanOrEqual(1.75);
+  });
+
+  it('新主C口径：带 DOT 的斐杰胜过同面板的纯直伤角色（不再只看单次直伤）', () => {
+    const units = buildUnitsV1(
+      [
+        mkChar('纯直伤', 9001, { magic: 2000, critChance: 0.5, critDamage: 1.5, elementDamage: 0.5 }, [[4201, 5]]),
+        mkChar('斐杰', 680, { magic: 2000, critChance: 0.5, critDamage: 1.5, elementDamage: 0.5 }, [[68002, 5], [68001, 5]]),
+      ],
+      ds,
+    );
+    const [direct, fj] = [capabilities(units[0]!), capabilities(units[1]!)];
+    expect(fj.cycleDamage).toBeGreaterThan(direct.cycleDamage);
+    const built = buildTeamsV1(units);
+    expect(built.mainDpsName).toBe('斐杰');
+  });
+
+  it('同面板的 DOT 技能在求解器里产生逐回合持续伤害，且回放一致', () => {
+    const hunt = ds.hunts.find((h) => h.id === 79)!;
+    const cfg = defaultHuntConfig(ds, hunt);
+    const chars = [
+      mkChar('斐杰', 680, { magic: 2000, critChance: 0.5, critDamage: 1.5, elementDamage: 0.5 }, [[68002, 5], [68001, 5]]),
+      mkChar('海伦娜', 6100, { magic: 1000 }, [[61001], [61002]]),
+    ];
+    const res = solveFiendV1(chars, ds, { ...cfg, rounds: 5, beamWidth: 8 });
+    expect(res.totalDamage).toBeGreaterThan(0);
+    expect(res.rounds.length).toBe(5);
+    // 施放 DOT 技能后，当回合即产生 DOT 伤害
+    expect(res.rounds.some((r) => r.dotDamage > 0)).toBe(true);
+    // 输出动作中的 DOT/爆发标注
+    const effs = res.rounds.flatMap((r) => r.actions.map((a) => a.effectSummary)).join(' ');
+    expect(effs).toContain('持续伤害');
+    let cum = 0;
+    for (const r of res.rounds) {
+      cum += r.roundDamage;
+      expect(r.totalDamage).toBeCloseTo(cum, 2);
+    }
+  });
+});
+
+describe('v1.2 属性克制（光暗互克 / 水克火克风克水，克制 +50% 属性伤害）', () => {
+  const ds = loadDataset();
+
+  it('克制关系与 50% 加成', () => {
+    expect(elementAdvantage('暗', 3)).toBe(0.5); // 暗克光
+    expect(elementAdvantage('光', 4)).toBe(0.5); // 光克暗
+    expect(elementAdvantage('光', 3)).toBe(0); // 光打光不克制
+    expect(elementAdvantage('暗', 4)).toBe(0);
+    expect(elementAdvantage('水', 1)).toBe(0.5);
+    expect(elementAdvantage('火', 2)).toBe(0.5);
+    expect(elementAdvantage('风', 5)).toBe(0.5);
+    expect(elementAdvantage('火', 5)).toBe(0);
+    expect(elementAdvantage(undefined, 3)).toBe(0);
+  });
+
+  it('光属性 Boss（hunt 80）下：暗属性斐杰 循环输出提升，光属性不吃加成', () => {
+    const dark = buildUnitsV1(
+      [mkChar('斐杰', 680, { magic: 2000, critChance: 0.5, critDamage: 1.5, elementDamage: 0.5 }, [[68002, 5], [68001, 5]])],
+      ds,
+    )[0]!;
+    dark.element = '暗';
+    const light = buildUnitsV1(
+      [mkChar('光角色', 350, { phys: 2000, critChance: 0.5, critDamage: 1.5, elementDamage: 0.5 }, [[3502, 5]])],
+      ds,
+    )[0]!;
+    light.element = '光';
+    const darkNo = capabilities(dark).cycleDamage;
+    const darkAdv = capabilities(dark, { enemyElement: 3, spStart: 15, spTurn: 7, spCap: 20 }).cycleDamage;
+    const lightNo = capabilities(light).cycleDamage;
+    const lightVsLight = capabilities(light, { enemyElement: 3, spStart: 15, spTurn: 7, spCap: 20 }).cycleDamage;
+    expect(darkAdv).toBeGreaterThan(darkNo);
+    // 暗打光：属性伤害 0.5→1.0 的倍率 = (1+1.0)/(1+0.5)
+    expect(darkAdv / darkNo).toBeCloseTo(2.0 / 1.5, 2);
+    expect(lightVsLight).toBeCloseTo(lightNo, 6);
   });
 });

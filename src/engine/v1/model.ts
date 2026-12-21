@@ -13,6 +13,22 @@ import type { HuntDataset } from '../../data/types';
 
 export type StatKey = 'atkPhys' | 'atkMag' | 'crit' | 'critDmg' | 'elem' | 'amp';
 
+/** 属性编号（数据表）：1=火 2=风 3=光 4=暗 5=水 */
+const ELEMENT_NUM: Record<string, number> = {
+  火: 1, fire: 1, 风: 2, 風: 2, wind: 2, 光: 3, light: 3, 暗: 4, dark: 4, 水: 5, water: 5,
+};
+/** 克制关系：水克火、火克风、风克水、光暗互克 */
+const COUNTERS: Record<number, number> = { 5: 1, 1: 2, 2: 5, 3: 4, 4: 3 };
+
+/** 属性克制加成（克制时 +50% 属性伤害；光暗互克，火水风无逆克抗性，未克制返回 0） */
+export function elementAdvantage(attacker: string | number | undefined, enemy: string | number | undefined): number {
+  if (attacker === undefined || attacker === null || enemy === undefined || enemy === null) return 0;
+  const a = typeof attacker === 'number' ? attacker : ELEMENT_NUM[String(attacker).trim()];
+  const e = typeof enemy === 'number' ? enemy : ELEMENT_NUM[String(enemy).trim()];
+  if (a === undefined || e === undefined || Number.isNaN(a) || Number.isNaN(e)) return 0;
+  return COUNTERS[a] === e ? 0.5 : 0;
+}
+
 export interface BuffSpec {
   stat: StatKey;
   value: number;
@@ -39,6 +55,18 @@ export interface SkillEffects {
   domain?: DomainSpec;
 }
 
+export interface DotSpec {
+  /** 每回合系数（buffValue，如 3 = 300%/回合） */
+  coef: number;
+  turns: number;
+}
+
+/** 爆发（costumeBursts）：额外消耗 spCost，伤害倍率 ×multiplier（含直伤与 DOT） */
+export interface BurstSpec {
+  spCost: number;
+  multiplier: number;
+}
+
 export interface SkillV1 {
   costumeId: number;
   costumeName: string;
@@ -50,6 +78,10 @@ export interface SkillV1 {
   /** 无增益/易伤/领域的裸伤害（实际伤害结算时乘 buff） */
   baseDamage: number;
   isDamage: boolean;
+  /** 持续伤害（每回合按施放者面板结算，持续 turns 回合，可跨队保留） */
+  dots: DotSpec[];
+  /** 该技能可用的最佳爆发档位（无则 undefined） */
+  burst?: BurstSpec;
   effects: SkillEffects;
   resolved: boolean;
 }
@@ -63,6 +95,8 @@ export interface UnitV1 {
   roleId: number;
   attackType: 'physical' | 'magic';
   panel: { attack: number; critChance: number; critDamage: number; elementDamage: number };
+  /** 面板单段裸伤害（未含技能系数、未含增益） */
+  damagePerHit: number;
   basicDamage: number;
   skills: SkillV1[];
 }
@@ -151,6 +185,31 @@ export function parseSkillEffects(buffIds: number[] | undefined, dataset: HuntDa
   return out;
 }
 
+/** 从 costumeBursts 组里取最优爆发档位（valueType 10 = 伤害倍率增幅；按「倍率增幅/总 SP 消耗」择优） */
+export function parseBurst(group: unknown): BurstSpec | undefined {
+  if (!group || typeof group !== 'object') return undefined;
+  let best: BurstSpec | undefined;
+  let bestScore = 0;
+  for (const raw of Object.values(group as Record<string, unknown>)) {
+    if (!raw || typeof raw !== 'object') continue;
+    const r = raw as { spReqCount?: number; modifyValue?: number[]; valueType?: number[] };
+    const types = r.valueType ?? [];
+    const vals = r.modifyValue ?? [];
+    let mult = 1;
+    for (let i = 0; i < types.length; i++) {
+      if (types[i] === 10 && typeof vals[i] === 'number' && vals[i]! > 0) mult += vals[i]!;
+    }
+    if (mult <= 1) continue;
+    const spCost = typeof r.spReqCount === 'number' && r.spReqCount > 0 ? r.spReqCount : 0;
+    const score = (mult - 1) / (spCost + 1);
+    if (!best || score > bestScore) {
+      best = { spCost, multiplier: mult };
+      bestScore = score;
+    }
+  }
+  return best;
+}
+
 export function buildUnitsV1(characters: BoxCharacter[], dataset: HuntDataset): UnitV1[] {
   const costumeById = new Map(dataset.costumes.map((c) => [c.id, c]));
   return characters.map((ch, boxIndex) => {
@@ -179,6 +238,7 @@ export function buildUnitsV1(characters: BoxCharacter[], dataset: HuntDataset): 
           coefPerHit: 0,
           baseDamage: 0,
           isDamage: false,
+          dots: [],
           effects: { buffs: [], spGain: 0 },
           resolved: false,
         };
@@ -187,10 +247,14 @@ export function buildUnitsV1(characters: BoxCharacter[], dataset: HuntDataset): 
       const idx = Math.max(0, Math.min(co.level, variants.length - 1));
       const v = variants[idx]!;
       let coef = 0;
+      const dots: DotSpec[] = [];
       for (const bid of v.buffId ?? []) {
         const b = dataset.buffs[String(bid)] as { classType?: string; buffValue?: number; buffTurn?: number } | undefined;
-        if (b && b.classType === 'DotDamage' && b.buffTurn === undefined && typeof b.buffValue === 'number' && b.buffValue > coef) {
-          coef = b.buffValue;
+        if (!b || b.classType !== 'DotDamage' || typeof b.buffValue !== 'number' || b.buffValue <= 0) continue;
+        if (b.buffTurn === undefined) {
+          if (b.buffValue > coef) coef = b.buffValue;
+        } else if (b.buffTurn > 0) {
+          dots.push({ coef: b.buffValue, turns: b.buffTurn });
         }
       }
       const hits = v.repeatCount && v.repeatCount > 0 ? v.repeatCount : 1;
@@ -205,7 +269,9 @@ export function buildUnitsV1(characters: BoxCharacter[], dataset: HuntDataset): 
         hits,
         coefPerHit: coef,
         baseDamage,
-        isDamage: baseDamage > 0,
+        isDamage: baseDamage > 0 || dots.length > 0,
+        dots,
+        burst: parseBurst(dataset.costumeBursts?.[String(co.costumeId)]),
         effects,
         resolved: true,
       };
@@ -219,6 +285,7 @@ export function buildUnitsV1(characters: BoxCharacter[], dataset: HuntDataset): 
       roleId: ch.roleId,
       attackType,
       panel: { attack, critChance, critDamage, elementDamage },
+      damagePerHit,
       basicDamage: damagePerHit,
       skills,
     };
@@ -231,9 +298,95 @@ export function hasSupportEffects(sk: SkillV1): boolean {
   return e.buffs.length > 0 || !!e.vuln || e.spGain > 0 || !!e.domain;
 }
 
+/** 10 回合循环估算参数（缺省按魔兽追踪者规则：T10、SP 20 上限、起始 20、每回合 +5、普攻 +1） */
+export interface CycleOptions {
+  rounds?: number;
+  spStart?: number;
+  spTurn?: number;
+  spCap?: number;
+  basicSpGain?: number;
+  /** Boss 属性（编号或中文名），用于属性克制 +50% 属性伤害 */
+  enemyElement?: number | string;
+}
+
+/**
+ * 单角色 10 回合循环输出估算（主 C 评分口径）：
+ * - 每回合 SP = 上回合余额 + spTurn + 4 名普攻队友回 4×basicSpGain（近似 5 人主队的 SP 供给）；
+ * - 技能受 SP 与冷却约束，可选普攻 / 各技能 / 各技能的爆发版（额外 SP 换倍率）；
+ * - 伤害计入直接伤害（hits × coef）与 DOT 的全部回合（本轮起未超过剩余回合数）；
+ * - 未计队友的增益/易伤/领域（用于横向比较角色自身潜力，不算绝对伤害）。
+ */
+export function estimateCycleDamage(unit: UnitV1, opts: CycleOptions = {}): number {
+  const rounds = opts.rounds ?? 10;
+  const spStart = opts.spStart ?? 20;
+  const spTurn = opts.spTurn ?? 5;
+  const spCap = opts.spCap ?? 20;
+  const bg = opts.basicSpGain ?? 1;
+  const allyGain = 4 * bg;
+  const adv = elementAdvantage(unit.element, opts.enemyElement);
+  // 面板单段伤害（含属性克制：克制时属性伤害 +0.5）
+  const baseDph =
+    unit.panel.attack *
+    (1 + unit.panel.critChance * unit.panel.critDamage) *
+    (1 + unit.panel.elementDamage + adv);
+
+  interface S {
+    sp: number;
+    cds: number[];
+    dmg: number;
+  }
+  let states = new Map<string, S>();
+  const cd0 = unit.skills.map(() => 0);
+  states.set(`${Math.min(spCap, spStart)}|${cd0.join(',')}`, { sp: Math.min(spCap, spStart), cds: cd0, dmg: 0 });
+
+  for (let r = 1; r <= rounds; r++) {
+    const next = new Map<string, S>();
+    const push = (sp: number, cds: number[], dmg: number) => {
+      const key = `${sp}|${cds.join(',')}`;
+      const old = next.get(key);
+      if (!old || dmg > old.dmg) next.set(key, { sp, cds, dmg });
+    };
+    for (const st of states.values()) {
+      const sp0 = r === 1 ? st.sp : Math.min(spCap, st.sp + spTurn + allyGain);
+      const cds0 = r === 1 ? st.cds : st.cds.map((v) => (v > 0 ? v - 1 : 0));
+      // 普攻
+      push(Math.min(spCap, sp0 + bg), cds0, st.dmg + baseDph);
+      for (let i = 0; i < unit.skills.length; i++) {
+        const sk = unit.skills[i]!;
+        if (cds0[i]! > 0 || sk.sp > sp0) continue;
+        const rem = rounds - r + 1;
+        const dotTotal = sk.dots.reduce((a, d) => a + baseDph * d.coef * Math.min(d.turns, rem), 0);
+        const direct = sk.coefPerHit > 0 ? baseDph * sk.hits * sk.coefPerHit : 0;
+        const total = direct + dotTotal;
+        if (total <= 0) continue;
+        const cds1 = cds0.slice();
+        if (sk.cooldown > 0) cds1[i] = sk.cooldown;
+        push(Math.min(spCap, sp0 - sk.sp), cds1, st.dmg + total);
+        if (sk.burst && sk.sp + sk.burst.spCost <= sp0) {
+          push(Math.min(spCap, sp0 - sk.sp - sk.burst.spCost), cds1.slice(), st.dmg + total * sk.burst.multiplier);
+        }
+      }
+    }
+    states = new Map(
+      [...next.values()]
+        .sort((a, b) => b.dmg - a.dmg)
+        .slice(0, 48)
+        .map((st) => [`${st.sp}|${st.cds.join(',')}`, st] as const),
+    );
+  }
+  let best = 0;
+  for (const st of states.values()) if (st.dmg > best) best = st.dmg;
+  return best;
+}
+
 /** 角色定位能力汇总 */
 export interface UnitCapabilities {
+  /** 单次技能最高直伤（旧 v0/v1 口径，仅直伤） */
   maxDamage: number;
+  /** 单次技能完整伤害（直伤 + 全部 DOT，不含爆发） */
+  maxSkillTotal: number;
+  /** 10 回合循环输出估算（含 SP/CD/爆发/DOT/属性克制） */
+  cycleDamage: number;
   hasDomain: boolean;
   vulnPhys: boolean;
   vulnMagic: boolean;
@@ -245,9 +398,11 @@ export interface UnitCapabilities {
   maxSpGain: number;
 }
 
-export function capabilities(u: UnitV1): UnitCapabilities {
+export function capabilities(u: UnitV1, opts: CycleOptions = {}): UnitCapabilities {
   const cap: UnitCapabilities = {
     maxDamage: 0,
+    maxSkillTotal: 0,
+    cycleDamage: 0,
     hasDomain: false,
     vulnPhys: false,
     vulnMagic: false,
@@ -259,7 +414,10 @@ export function capabilities(u: UnitV1): UnitCapabilities {
     maxSpGain: 0,
   };
   for (const sk of u.skills) {
-    if (sk.isDamage && sk.baseDamage > cap.maxDamage) cap.maxDamage = sk.baseDamage;
+    const dotTotal = sk.dots.reduce((a, d) => a + u.damagePerHit * d.coef * d.turns, 0);
+    const one = (sk.coefPerHit > 0 ? u.damagePerHit * sk.hits * sk.coefPerHit : 0) + dotTotal;
+    if (sk.baseDamage > cap.maxDamage) cap.maxDamage = sk.baseDamage;
+    if (one > cap.maxSkillTotal) cap.maxSkillTotal = one;
     const e = sk.effects;
     if (e.domain && e.domain.stat !== 'defense') cap.hasDomain = true;
     if (e.vuln) {
@@ -276,6 +434,7 @@ export function capabilities(u: UnitV1): UnitCapabilities {
       if (b.stat === 'amp') cap.hasAllyAmp = true;
     }
   }
+  cap.cycleDamage = estimateCycleDamage(u, opts);
   return cap;
 }
 
@@ -293,17 +452,26 @@ export interface BuildTeamsResult {
 /**
  * 角色定位组队（v1 启发式）：
  *  - 1 队（setup/垫队）：领域、对主 C 攻击类型生效的易伤、SP 充能（跨队/全局收益），不占用队内增伤拐；
- *  - 2 队（main/主队）：主 C（最高伤害技能）+ 队内拐（攻击/魔法增益、暴击、暴伤、伤害增幅），辅助在前、主 C 最后出手；
+ *  - 2 队（main/主队）：主 C（10 回合循环输出估算最高：直伤+DOT+爆发+SP/冷却）+ 队内拐（攻击/魔法增益、暴击、暴伤、伤害增幅），辅助在前、主 C 最后出手；
  *  - 3 队（cleanup/补伤）：剩余角色里伤害最高者。
  */
-export function buildTeamsV1(allUnits: UnitV1[], maxTeamSize = 5): BuildTeamsResult {
+export function buildTeamsV1(
+  allUnits: UnitV1[],
+  maxTeamSize = 5,
+  cycleOpts: CycleOptions = {},
+  /** 指定主 C（boxIndex）；缺省按循环估算最高者 */
+  mainDpsBoxIndex?: number,
+): BuildTeamsResult {
   const caps = new Map<UnitV1, UnitCapabilities>();
-  for (const u of allUnits) caps.set(u, capabilities(u));
+  for (const u of allUnits) caps.set(u, capabilities(u, cycleOpts));
   const capOf = (u: UnitV1) => caps.get(u)!;
 
-  const rankedDps = [...allUnits].sort((a, b) => capOf(b).maxDamage - capOf(a).maxDamage || a.name.localeCompare(b.name));
-  const mainDps = rankedDps[0];
-  if (!mainDps || capOf(mainDps).maxDamage <= 0) {
+  // 主 C = 10 回合循环估算输出最高者（含 DOT / 爆发 / SP / 冷却 / 属性克制），不再只看单次直伤
+  const rankedDps = [...allUnits].sort((a, b) => capOf(b).cycleDamage - capOf(a).cycleDamage || a.name.localeCompare(b.name));
+  const chosen =
+    mainDpsBoxIndex !== undefined ? allUnits.find((u) => u.boxIndex === mainDpsBoxIndex) : undefined;
+  const mainDps = chosen && capOf(chosen).cycleDamage > 0 ? chosen : rankedDps[0];
+  if (!mainDps || capOf(mainDps).cycleDamage <= 0) {
     throw new Error('box 中没有可用的输出角色');
   }
   const mainType = mainDps.attackType;
@@ -343,8 +511,8 @@ export function buildTeamsV1(allUnits: UnitV1[], maxTeamSize = 5): BuildTeamsRes
 
   // ---------- 3 队（补伤）：剩余角色里伤害最高者 ----------
   const cleanupUnits = allUnits
-    .filter((u) => !used.has(u.boxIndex) && capOf(u).maxDamage > 0)
-    .sort((a, b) => capOf(b).maxDamage - capOf(a).maxDamage || a.name.localeCompare(b.name))
+    .filter((u) => !used.has(u.boxIndex) && capOf(u).cycleDamage > 0)
+    .sort((a, b) => capOf(b).cycleDamage - capOf(a).cycleDamage || a.name.localeCompare(b.name))
     .slice(0, maxTeamSize);
 
   const reindex = (units: UnitV1[]): UnitV1[] => units.map((u, i) => ({ ...u, index: i }));
@@ -357,4 +525,18 @@ export function buildTeamsV1(allUnits: UnitV1[], maxTeamSize = 5): BuildTeamsRes
   // 统一重新编号（team 内 slot）
   const finalTeams = teams.map((t) => ({ ...t, units: reindex(t.units) }));
   return { teams: finalTeams, mainDamageType: mainType, mainDpsName: mainDps.name };
+}
+
+/** 主 C 候选排名（按循环输出估算，取前 limit 名）；供求解器「候选主 C 逐个建队实测」使用 */
+export function rankMainCandidates(
+  allUnits: UnitV1[],
+  cycleOpts: CycleOptions = {},
+  limit = 4,
+): Array<{ boxIndex: number; name: string; cycleDamage: number }> {
+  const rows = allUnits.map((u) => {
+    const cap = capabilities(u, cycleOpts);
+    return { boxIndex: u.boxIndex, name: u.name, cycleDamage: cap.cycleDamage };
+  });
+  rows.sort((a, b) => b.cycleDamage - a.cycleDamage || a.name.localeCompare(b.name));
+  return rows.filter((r) => r.cycleDamage > 0).slice(0, Math.max(1, limit));
 }

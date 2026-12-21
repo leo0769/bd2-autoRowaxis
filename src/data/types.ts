@@ -112,9 +112,19 @@ export interface HuntDatasetMeta {
   note?: string;
 }
 
+export interface BurstEntry {
+  id?: number;
+  spReqCount?: number;
+  modifyValue?: number[];
+  valueType?: number[];
+  burstBuff?: number[];
+  burstText?: number[];
+}
+
 export interface HuntDataset {
   meta: HuntDatasetMeta;
   battleDefault: Record<string, number>;
+  costumeBursts?: Record<string, Record<string, BurstEntry>>;
   chars: DatasetChar[];
   costumes: DatasetCostume[];
   skills: Record<string, unknown>;

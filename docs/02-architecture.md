@@ -161,3 +161,12 @@ flowchart LR
   - 3 队补伤：伊柯利普斯/帕莱特/威廉明娜/悠丝缇亚/斐杰（本模型无阵亡/换队强制，主队打满 10 回合伤害更高 → 补伤队未出场）。
   - 结论：总伤害 864.7 万 vs v0 100 万（8.6×），Lv.1 可击杀（T2，v1 估算）。Lv.4（20.7 亿）仍差很远：缺连锁、站位命中格数、爆发、持续伤害、致命伤与真实乘区校准。
 - 仍为**估算模型**：所有数字不可当实战伤害；需实机战报校准（Open Question 8）。
+
+
+### 9.4 v1.2/v1.3 升级（2026-12-21 第三轮）
+
+- **DOT**：`SkillV1.dots（coef, turns）`；伤害 = 施放时 `unitDamage(coef×1段)` × 暴击期望 × 属性（含克制）× 增伤；回合末结算并递减，挂在 Boss 上跨队保留。
+- **爆发**：`parseBurst(costumeBursts)`，valueType 10 = 伤害量增幅（`burstText` 核对：`伤害量+150%`/`伤害量+100%`）；额外 `spReqCount` SP 换 `(1+modifyValue)` 倍率（直伤与 DOT 同乘，近似）。
+- **属性克制**：克制关系 水→火→风→水、光↔暗；克制时属性伤害 +0.5（即 50% 属性增伤乘区）；`enemyElement` 由 Boss 角色表 `element` 给出（1 火 / 2 风 / 3 光 / 4 暗 / 5 水）。
+- **主 C**：`estimateCycleDamage(unit, {rounds, spStart, spTurn, spCap, basicSpGain, enemyElement})`——单角色 10 回合，每回合 SP 收入 = 每回合增长 + 4 名普攻队友回 SP，含冷却、爆发档、DOT、克制；`solveFiendAutoMain` 取循环榜前 4 候选，逐个 `buildTeamsV1(..., mainDpsBoxIndex)` 建队并模拟，取队伍总伤最高者。
+- 仍未建模：连锁、命中格数、Boss 条件技能/阵亡、潜能节点、真实乘区校准。
