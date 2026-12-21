@@ -13,7 +13,7 @@
 - [ ] 确定项目名称、License
 - [x] ~~GameKee token 方案~~ → 已定：先 JSON 导入，token 直连拉取后置为可选增强（D-008）
 
-## Phase 1 · 数据层 + Box 导入（MVP-1，进行中 · 魔兽追踪者 + JSON 导入）
+## Phase 1 · 数据层 + Box 导入（MVP-1，基本完成 · 魔兽追踪者 + JSON 导入）
 
 已定：首个玩法 = 魔兽追踪者（D-007）；box 入口 = JSON 导入，token 拉取后置（D-008）。
 
@@ -25,12 +25,20 @@
 - [x] 单元测试 7 项（`src/box/gamekee.test.ts`）通过；类型检查与生产构建通过
 - [ ] 手动编辑（补录潜能节点等）
 
-**数据层（待做）**
-- [ ] `scripts/build-dataset.mjs`：从原始 `game.json` 抽魔兽追踪者子集（`chars / costumes / skills / buffs / costumeBursts / costumeNodes / hunts / bossParts / battleDecks / battleDefault`）+ `schemaVersion` + 外键校验
-- [ ] GameKee ↔ 数据表映射：`costumeList[].id == costumes.id`（已验证）；`uniqueCharId` 由服装的 `useUniqueCharId` 反查；`name_code` 映射单独建表
-- [ ] 附上数据版本号与校验告警
+**数据层（已完成）**
+- [x] `scripts/build-dataset.mjs`：从原始 `game.json` 抽魔兽追踪者子集 → `public/dataset/<gameVersion>.json`（当前 `2.41.12`，6.70MB，warnings 1 / errors 0）；含 `hunts` 79、`bossParts` 79 组、`decks` 79、`skills` 4418、`buffs` 10203、`battleDefault` 34 常量等
+- [x] 外键校验：hunt→deck/bossChar/bossParts、deck 服装 ⊆ costumes、playableCostumes ⊆ costumes
+- [x] `src/data/dataset.ts` 加载器 + 4 项数据集测试；页面新增「4. 魔兽追踪者 · 数据预览」列表
+- [x] GameKee ↔ 数据表映射：`costumeList[].id == costumes.id`（已验证）；`uniqueCharId` 由服装 `useUniqueCharId` 反查；`name_code` 映射待建
 
-**验收**：导入 GameKee `myRoleList` JSON 能可视化 box（已达成，待用真实数据全量回归）；数据集校验 0 报错（待做）。
+**验收**：导入 GameKee `myRoleList` JSON 可视化 box（已达成，含真实 75 角色/123 服装回归）；数据集校验 0 报错（已达成）。
+
+## Phase 2 · 规则引擎 + 手动排轴（下一步）
+
+- 规则引擎（单魔兽、3×4 棋盘、单队）：SP、冷却、行动顺序、站位与攻击范围、段数倍率、暴击策略、连锁、buff/debuff 回合归属、首领部位与阶段
+- 数据映射：GameKee box（角色/服装突破/潜能数量/刻印/装备/面板）→ 引擎角色实例
+- 手动排轴 UI：逐轮选动作（服装/爆发/待机），实时显示 SP、冷却、伤害与冲突
+- 里程碑：对当期魔兽给出一套可复现的手动轴 + 与战报误差 ≤ 2%
 
 ## Phase 2 · 规则引擎 + 手动排轴（MVP-2）
 

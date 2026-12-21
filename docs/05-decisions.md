@@ -53,13 +53,20 @@
 - **实现**：`src/box/types.ts`（内部模型）、`src/box/gamekee.ts`（解析 `{code,msg,data:Role[]}` / `Role[]` / 单条 `Role` / 已规范化 Box，`extra_info` 字符串解包，`costumeList` 缺省回退 `costume_items`）、`src/App.tsx`（导入/概览/筛选/角色卡片/导出规范化 JSON）。
 - **验收**：`npm test`（7 项单测）通过；`npm run build` 通过；浏览器加载脱敏样例可展示角色/服装/突破/潜能数量/刻印/装备/面板。
 
+## D-009 数据层：`scripts/build-dataset.mjs` 自建魔兽子集，原始表不入库
+
+- **决定**（2026-12-21）：用脚本从原始 `game.json` 抽取魔兽追踪者子集（白名单裁剪 + 外键校验），输出 `public/dataset/<gameVersion>.json` 并提交到仓库（当前 6.70MB，`2.41.12`）；原始 26MB `game.json` 不入库。
+- **范围**：`hunts`(79) / `bossParts`(79 组, h* 键) / `decks`(仅 hunt 引用的 79 个) / `chars`+`costumes`（白名单字段）/ `skills`+`buffs`（全量）/ `costumeBursts`+`costumeNodes`+`costumeNodeGroups` / `charAwake`+`charImprint`+`talentSkills` / `texts.cn`（仅名称类）/ `battleDefault`；不含装备表、`skillText`、公会战数据。
+- **校验**：构建时写 `validation.errors/warnings`；外键（hunt→deck/bossChar/bossParts、deck 服装 ⊆ costumes、playableCostumes ⊆ costumes）必须 0 error。
+- **影响**：每次版本更新重新跑脚本即可；体积随版本增长（~7MB/版），后续可考虑按需拆表或压缩。
+
 ---
 
 ## Open Questions（待决）
 
 1. ~~**GameKee 个人练度接口**是什么？~~ **已解决（2026-12-21）**：见 `docs/03-data-sources.md` 1.3 节；`myRoleList` 返回全量 box（角色/服装突破/潜能数量/刻印觉醒/装备词条/面板）。token 方案按 D-008 后置（先 JSON 导入）。
 2. ~~首个目标玩法选哪一个？~~ **已决（D-007）**：先做魔兽追踪者。
-3. 数据管线走哪条：自解客户端资源 / 与开源私服协作 / 自录 + 社区维护？
+3. 数据管线走哪条：**已选「从原始表自建子集」（D-009）**；待定的是原始表的更新渠道（客户端解包 / 与开源私服协作 / 手工导出），每逢版本更新跑一次 `scripts/build-dataset.mjs`。
 4. 暴击与随机目标的默认策略设成什么？（倾向"期望伤害"为主，可选"必暴/不暴"复现）
 5. 是否需要兼容导入 `bd2sim-formation` 与 `Browndust2-battletools` 的存档？（倾向：是）
 6. License 与项目名：待定。

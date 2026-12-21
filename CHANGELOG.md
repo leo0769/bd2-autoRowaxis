@@ -48,3 +48,12 @@
   - 装备 86 件（55 角色有装备，20 角色无装备）；潜能+技能潜能计数合计 294；
   - 刻印觉醒：1 人 10/10/10，其余 74 人 0/0/0；属性分布 水15 风17 火11 暗17 光15。
 - 与 GameKee 概览接口（`getOtherGameUserInfoByGameUid`）口径存在差异：概览 `character_num=79`、`fashion_num=110`、`full_of_broken=41` vs `myRoleList` 的 75 / 123 / 42 —— 待对齐统计口径（可能：概览含未入 myRoleList 的角色、服装计数去重/含图鉴口径不同），排轴以 `myRoleList` 的角色×服装明细为准。
+
+### Phase 1 数据层：魔兽追踪者子集（自建数据集）
+- 新增 `scripts/build-dataset.mjs`：从原始 `game.json`（26MB）按白名单抽取魔兽追踪者子集，输出 `public/dataset/<gameVersion>.json` + `index.json`；构建时写 `validation.errors/warnings`。
+  - 产物 `public/dataset/2.41.12.json`（6.70MB）：`hunts` 79、`bossParts` 79 组(h*)、`decks` 79（仅 hunt 引用）、`chars` 3728（裁剪字段）、`costumes` 4425（裁剪字段）、`skills` 4418、`buffs` 10203、`buffConditions` 72、`costumeBursts` 97、`costumeNodes` 194、`costumeNodeGroups` 207、`charAwake` 88、`charImprint` 18、`talentSkills` 576、`texts.cn`（名称类）、`battleDefault` 34 常量。
+  - 校验：errors 0 / warnings 1（`playable` 为另一套索引，仅 15/88 能与 `chars.id` 直接匹配，不做外键）。
+- 新增 `src/data/types.ts`、`src/data/dataset.ts`（`loadHuntDataset` / `huntDisplayName` / `summarizeHunt`）。
+- 新增 `src/HuntPreview.tsx`：页面「4. 魔兽追踪者 · 数据预览」列表（首领名、SP 起始/每回合增长、固定连锁、部位数与名称、阶段阈值、筛选）。
+- 测试：`src/data/dataset.test.ts` 4 项（meta/统计自洽、battleDefault 常量、79 个魔兽外键完整、展示辅助）；全套 11 项通过；`tsc` 与 `vite build` 通过；dev server `/dataset/index.json`、`/dataset/2.41.12.json` 返回 200。
+- 文档：`docs/03-data-sources.md` 新增 2.4 节（自建数据集清单与校验）、`docs/04-roadmap.md` Phase 1 收尾 + Phase 2 清单、`docs/05-decisions.md` 新增 D-009、`README.md` 状态更新。

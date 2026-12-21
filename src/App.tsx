@@ -3,6 +3,7 @@ import { BoxParseError, parseGameKeeRoster, summarizeBox } from './box/gamekee';
 import type { Box, BoxCharacter } from './box/types';
 import { SLOT_NAMES } from './box/types';
 import sampleRole from '../samples/gamekee-roster.sample.json';
+import HuntPreview from './HuntPreview';
 
 const STAT_LABELS: Array<[keyof BoxCharacter['stats'], string]> = [
   ['physicalDamage', '攻击力'],
@@ -312,6 +313,8 @@ export default function App() {
           </section>
         </>
       )}
+
+      <HuntPreview />
 
       <footer className="muted small footer">
         非官方工具，与游戏开发商/发行商无关 · 所有数据在本地浏览器处理，不上传服务器 ·

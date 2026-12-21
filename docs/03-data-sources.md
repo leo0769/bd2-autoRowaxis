@@ -164,6 +164,35 @@ POST https://www.gamekee.com/v1/protected/userBindGameUser/info          body: {
 
 见 [01-landscape.md](01-landscape.md) 2.3 / 2.4 节。注意：**这是模拟器的内部格式，可作为设计参考与导入格式之一，但不要依赖它作为唯一格式**。
 
+### 2.4 自建数据集：`scripts/build-dataset.mjs`（只抽魔兽追踪者子集）
+
+不直接分发模拟器的 `game.json`，而是用脚本读取原始表，按白名单裁剪并做外键校验，输出到 `public/dataset/<gameVersion>.json`（随仓库提交，供纯静态站直接 `fetch`）。
+
+```bash
+node scripts/build-dataset.mjs <path/to/game.json> [outDir=public/dataset]
+```
+
+**当前产物**（`public/dataset/2.41.12.json`，6.70MB，`meta.scope = "fiend-hunt"`）：
+
+| 内容 | 量 | 说明 |
+| --- | --- | --- |
+| `hunts` | 79 | 全部魔兽追踪者；`deckId` / `bossCharId` / `partsGroupId` / `spStart` / `spTurn` / 阶段阈值 / `fixCriticalChain` |
+| `bossParts` / `bossPartRows` | 79 组（仅 `h*` 键） | 部位（`weak`、`body`、部位 `costumeId`）与棋盘格位 `grid` / `type` |
+| `decks` | 79 | 仅 `hunts[].deckId` 引用到的首领编队（`charId/costumeId/level/position/sequence`） |
+| `chars` | 3728 | 白名单字段：`id/uniqueCharId/name/element/defaultCostumeId/暴击基础值/grade/growthgrade/charGrowthId/talentId` |
+| `costumes` | 4425 | 白名单字段：`id/name/useUniqueCharId/skillGroupId/maxLevel/growthGroupId/designId/...` |
+| `skills` / `buffs` | 4418 / 10203 | 全量（规则引擎核心） |
+| `buffConditions` / `buffImmuneGroups` / `battleFieldBuffs` | 72 / 27 / 52 | 全量 |
+| `costumeBursts` / `costumeNodes` / `costumeNodeGroups` | 97 / 194 / 207 | 全量（爆发与潜能） |
+| `charAwake` / `charImprint` / `talentSkills` | 88 / 18 / 576 | 全量 |
+| `texts.cn` | chars/costumes/talents/misc | 仅简中名称类文本（丢弃 `skillText` 等 1.4MB 文案） |
+| `battleDefault` | 34 常量 | 全量 |
+| `validation` | errors / warnings | 构建时写入校验结果 |
+
+**校验**：`hunts → decks / bossCharId / bossParts[h*]` 外键、`deck.costumeId ⊆ costumes`、`deck` 数组长度对齐、`playableCostumes ⊆ costumes`；`playable` 是另一套索引不做 `chars` 外键（只记 warning）。当前：errors 0、warnings 1。
+
+**映射**：GameKee 服装 `id` = `costumes.id`；`uniqueCharId` 用 `costumes[id].useUniqueCharId` 反查（见 1.3.5）。`playable`（88 项）与 `playableCostumes`（194 项）里 `playableCostumes` 可直接匹配服装表。
+
 ## 3. 开源私服/研究仓库（数据表备选来源）
 
 | 仓库 | 语言 | 说明 |
