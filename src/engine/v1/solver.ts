@@ -21,6 +21,7 @@ import {
   type UnitV1,
 } from './model';
 import type { BoxCharacter } from '../../box/types';
+import { skillPartWeight, type BossPartCell } from './range';
 
 export interface V1Config {
   /** Boss 属性（属性克制 +50% 属性伤害；缺省不计算克制，此时属性伤害不生效） */
@@ -35,6 +36,8 @@ export interface V1Config {
   chainRate?: number;
   /** Boss 部位数（吸收类血气叠层：每个部位的持续伤害各计 1 个效果） */
   bossPartCount?: number;
+  /** Boss 部位格与弱点（用于技能命中多部位/弱点倍率） */
+  bossParts?: BossPartCell[];
   beamWidth?: number;
 }
 
@@ -64,6 +67,8 @@ interface DotInst {
   dotIndex: number;
   /** 每回合系数（含爆发倍率） */
   coef: number;
+  /** 命中部位倍率（多部位/弱点；DOT 按施加时的命中部位数放大） */
+  weight: number;
   remaining: number;
 }
 
@@ -170,7 +175,11 @@ function applyBuff(
   overlapMax?: number,
 ): BuffInst[] {
   if (stat === 'dotAmp' && overlapCount !== undefined && overlapCount > 0) {
-    const idx = list.findIndex((b) => b.stat === 'dotAmp' && Math.abs(b.value - value) < 1e-9);
+    // 不同来源的血气独立成池（叛夜上限 20 与圣诞主宰上限 40 分开叠，可合计 60 层）
+    const capKey = overlapMax ?? 99;
+    const idx = list.findIndex(
+      (b) => b.stat === 'dotAmp' && Math.abs(b.value - value) < 1e-9 && (b.overlapMax ?? 99) === capKey,
+    );
     if (idx >= 0) {
       const old = list[idx]!;
       const cap = overlapMax ?? old.overlapMax ?? 99;
@@ -253,13 +262,14 @@ function directDamage(
 function dotTickDamage(
   unit: UnitV1,
   coef: number,
+  weight: number,
   ownerBuffs: BuffInst[],
   domains: DomainInst[],
   vulns: VulnInst[],
   enemyElement?: number | string,
 ): number {
   const dotAmp = sumStat(ownerBuffs, domains, 'dotAmp');
-  return perHitDamage(unit, ownerBuffs, domains, vulns, enemyElement) * coef * (1 + dotAmp);
+  return perHitDamage(unit, ownerBuffs, domains, vulns, enemyElement) * coef * (1 + dotAmp) * weight;
 }
 
 interface Option {
@@ -274,6 +284,7 @@ function skillSupportScore(sk: SkillV1): number {
   if (e.vuln) s += 80;
   s += e.spGain * 15;
   if (e.buffs.length > 0) s += 60;
+  for (const d of sk.dots) s += 50 + d.coef * d.turns * 4; // 持续伤害：垫队铺 DOT 有跨队价值
   return s;
 }
 
@@ -311,7 +322,7 @@ function stateKey(s: State): string {
   const domKey = s.domains.map((d) => `${d.stat}:${d.value}:${d.remaining}`).sort().join(',');
   const vulnKey = s.vulns.map((v) => `${v.atk}:${v.value}:${v.remaining}`).sort().join(',');
   const dotKey = s.dots
-    .map((d) => `${d.teamIdx}:${d.slot}:${d.costumeId}:${d.dotIndex}:${d.coef}:${d.remaining}`)
+    .map((d) => `${d.teamIdx}:${d.slot}:${d.costumeId}:${d.dotIndex}:${d.coef}:${Math.round(d.weight)}:${d.remaining}`)
     .sort()
     .join(',');
   return `${s.teamIdx}#${s.sp}#${s.cds.join(',')}#${allyKey}#${domKey}#${vulnKey}#${dotKey}`;
@@ -344,6 +355,15 @@ export function solveFiendV1(characters: BoxCharacter[], dataset: HuntDataset, c
   const chainRate = cfg.chainRate ?? (typeof dataset.battleDefault?.chainDamageValue === 'number' ? dataset.battleDefault.chainDamageValue : 0.1);
   const enemyElement = cfg.enemyElement;
   const parts = Math.max(1, cfg.bossPartCount ?? 1);
+  const partCache = new Map<SkillV1, number>();
+  const partWeight = (sk: SkillV1): number => {
+    let w = partCache.get(sk);
+    if (w === undefined) {
+      w = skillPartWeight(cfg.bossParts, sk.rangeKind, sk.rangeCount);
+      partCache.set(sk, w);
+    }
+    return w;
+  };
 
   const layouts = teams.map((t) => offsetsOf(t));
   const teamOptions = teams.map((t) => t.units.map((u) => optionsForUnit(u)));
@@ -416,7 +436,7 @@ export function solveFiendV1(characters: BoxCharacter[], dataset: HuntDataset, c
               const owner = teams[d.teamIdx]?.units[d.slot];
               if (!owner) continue;
               const ownerBuffs = d.teamIdx === choice.teamIdx ? (ally[d.slot] ?? []) : [];
-              tick += dotTickDamage(owner, d.coef, ownerBuffs, domains, vulns, enemyElement);
+              tick += dotTickDamage(owner, d.coef, d.weight, ownerBuffs, domains, vulns, enemyElement);
             }
             const dotsNext = dots.map((d) => ({ ...d, remaining: d.remaining - 1 })).filter((d) => d.remaining > 0);
             const plan: V1PlanRound[] = [
@@ -486,9 +506,10 @@ export function solveFiendV1(characters: BoxCharacter[], dataset: HuntDataset, c
                 .reduce((a, b) => a + (b.overlapCount ?? 0), 0);
               bloodFactor = Math.max(1, dotAmpStacks(curBuffs) + ownInc);
             }
+            const pWeight = partWeight(sk);
             const dmg =
               hits > 0
-                ? directDamage(unit, sk.coefPerHit, hits, curBuffs, domains, vulns, enemyElement, chain, chainRate, mult) * bloodFactor
+                ? directDamage(unit, sk.coefPerHit, hits, curBuffs, domains, vulns, enemyElement, chain, chainRate, mult) * bloodFactor * pWeight
                 : 0;
             const chainAfter = chain + hits;
             const newSp = Math.min(cfg.spCap, sp - sk.sp - burstCost + sk.effects.spGain);
@@ -516,7 +537,8 @@ export function solveFiendV1(characters: BoxCharacter[], dataset: HuntDataset, c
                     applyBuff(l, b.stat, b.value, b.turns, b.absorb ? Math.max(1, dots.length * parts) : b.overlapCount, b.overlapMax),
                   );
                 } else {
-                  const inc: number = b.absorb ? dots.length * parts : (b.overlapCount ?? 0);
+                  // 吸收：本次技能自身的出血也会被计入（先施加出血再吸收）
+                  const inc: number = b.absorb ? (dots.length + sk.dots.length) * parts : (b.overlapCount ?? 0);
                   if (b.absorb && inc <= 0) continue; // 没有可吸收的持续伤害 → 不叠层
                   newAlly[slot] = applyBuff(newAlly[slot]!, b.stat, b.value, b.turns, inc > 0 ? inc : undefined, b.overlapMax);
                 }
@@ -533,6 +555,7 @@ export function solveFiendV1(characters: BoxCharacter[], dataset: HuntDataset, c
                   costumeId: sk.costumeId,
                   dotIndex: di,
                   coef: d.coef * mult,
+                  weight: pWeight,
                   remaining: d.turns,
                 });
               });
@@ -608,6 +631,15 @@ export function replayV1(teams: TeamPlanV1[], plan: V1PlanRound[], cfg: V1Config
   const chainRate = cfg.chainRate ?? 0.1;
   const enemyElement = cfg.enemyElement;
   const parts = Math.max(1, cfg.bossPartCount ?? 1);
+  const partCache = new Map<SkillV1, number>();
+  const partWeight = (sk: SkillV1): number => {
+    let w = partCache.get(sk);
+    if (w === undefined) {
+      w = skillPartWeight(cfg.bossParts, sk.rangeKind, sk.rangeCount);
+      partCache.set(sk, w);
+    }
+    return w;
+  };
   let sp = Math.min(cfg.spCap, cfg.spStart);
   let cds = zeroCds(teams[0]!);
   let ally: BuffInst[][] = teams[0]!.units.map(() => []);
@@ -684,11 +716,12 @@ export function replayV1(teams: TeamPlanV1[], plan: V1PlanRound[], cfg: V1Config
           .reduce((a, b) => a + (b.overlapCount ?? 0), 0);
         bloodFactor = Math.max(1, dotAmpStacks(ally[step.slot] ?? []) + ownInc);
       }
-      const dmg = hits > 0 ? directDamage(unit, sk.coefPerHit, hits, ally[step.slot]!, domains, vulns, enemyElement, chain, chainRate, mult) * bloodFactor : 0;
+      const pWeight = partWeight(sk);
+      const dmg = hits > 0 ? directDamage(unit, sk.coefPerHit, hits, ally[step.slot]!, domains, vulns, enemyElement, chain, chainRate, mult) * bloodFactor * pWeight : 0;
       chain += hits;
 
       // 吸收：按施放前敌人身上的持续伤害效果数（× 部位数）叠层
-      const absorbCount = dots.length * parts;
+      const absorbCount = (dots.length + sk.dots.length) * parts; // 含本次技能自身施加的出血
       if (sk.dots.length > 0) {
         dots = dots.filter((d) => !(d.teamIdx === pr.teamIdx && d.slot === step.slot && d.costumeId === sk.costumeId));
         sk.dots.forEach((d, di) => {
@@ -698,6 +731,7 @@ export function replayV1(teams: TeamPlanV1[], plan: V1PlanRound[], cfg: V1Config
             costumeId: sk.costumeId,
             dotIndex: di,
             coef: d.coef * mult,
+            weight: pWeight,
             remaining: d.turns,
           });
         });
@@ -765,7 +799,7 @@ export function replayV1(teams: TeamPlanV1[], plan: V1PlanRound[], cfg: V1Config
       const owner = ownerTeam?.units[d.slot];
       if (!owner) continue;
       const ownerBuffs = d.teamIdx === pr.teamIdx ? (ally[d.slot] ?? []) : [];
-      const dmg = dotTickDamage(owner, d.coef, ownerBuffs, domains, vulns, enemyElement);
+      const dmg = dotTickDamage(owner, d.coef, d.weight, ownerBuffs, domains, vulns, enemyElement);
       dotDamage += dmg;
       teamDamage[d.teamIdx] = (teamDamage[d.teamIdx] ?? 0) + dmg;
     }

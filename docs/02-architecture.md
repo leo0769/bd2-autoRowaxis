@@ -180,3 +180,11 @@ flowchart LR
 4. **连锁**：每段命中 +1，每层 +10%（`chainDamageValue`），单人行动序列内逐段累加，回合末清 0；多段技能在辅助/多段队友之后收益更高。
 5. **实测**：#80 光 Lv.1 主 C=斐杰（934.5万候选 / 1002.4万终值）> 伊柯利普斯 853.3万 > 神圣悠丝缇亚 473.1万；#79 暗 Lv.1 主 C=神圣悠丝缇亚 1555.6万。
 6. **未做**：弱点部位（`weakDmg` 乘区、攻击范围网格、站位列）、潜能、防御/减抗、爆发出血/伤害量分流、战报校准。
+
+
+### 9.6 v1.5（2026-12-21）：命中部位/弱点、垫队铺 DOT、双血气池
+
+- `src/engine/v1/range.ts`：`rangeIndices(main, kind, count)`（37 种形状）+ `skillPartWeight(bossCells, kind, count)`（所有 12 格站位取最优；每命中部位计一次伤害，弱点 `weakDmg>0` ×2）；直伤与 DOT 都乘该倍率。
+- 垫队：主 C 有吸收型血气时，`setupScore` 加 `min(4,dotSkillCount)*550 + min(800,dotCoefTotal*4)`；搭配黛安娜领域。
+- 血气：`dotAmp` 池按 `overlapMax` 区分（20/40 两池独立，合计 60 层）；吸收类叠层先计入本次自身施加的 DOT。
+- 待补：Boss 机制（hunt80 `armorBreak` 流血后削弱）、潜能、防御/减抗公式、爆发对「出血/伤害量」文案分流。

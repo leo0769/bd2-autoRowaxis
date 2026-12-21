@@ -87,6 +87,9 @@ export interface SkillV1 {
   dots: DotSpec[];
   /** 该技能可用的最佳爆发档位（无则 undefined） */
   burst?: BurstSpec;
+  /** 攻击范围形状（attackRange / attackRangeCount），用于计算命中 Boss 部位数 */
+  rangeKind?: number;
+  rangeCount?: number;
   /** 直伤按自身血气层数放大（如斐杰叛夜：每层血气造成 X% 魔法伤害） */
   bloodScale?: boolean;
   effects: SkillEffects;
@@ -112,6 +115,8 @@ interface RawVariant {
   spReqCount?: number;
   cooldown?: number;
   repeatCount?: number;
+  attackRange?: number;
+  attackRangeCount?: number;
   buffId?: number[];
 }
 
@@ -308,6 +313,8 @@ export function buildUnitsV1(characters: BoxCharacter[], dataset: HuntDataset): 
         isDamage: baseDamage > 0 || dots.length > 0,
         dots,
         burst: parseBurst(dataset.costumeBursts?.[String(co.costumeId)]),
+        rangeKind: v.attackRange,
+        rangeCount: v.attackRangeCount,
         bloodScale,
         effects,
         resolved: true,
@@ -434,6 +441,11 @@ export interface UnitCapabilities {
   hasAllyCritDmg: boolean;
   hasAllyAmp: boolean;
   maxSpGain: number;
+  /** 拥有持续伤害技能的数量 / 持续伤害总系数（后续轮次） */
+  dotSkillCount: number;
+  dotCoefTotal: number;
+  /** 是否有「吸收持续伤害叠血气」类技能（需垫队铺 DOT） */
+  hasAbsorbDot: boolean;
 }
 
 export function capabilities(u: UnitV1, opts: CycleOptions = {}): UnitCapabilities {
@@ -450,6 +462,9 @@ export function capabilities(u: UnitV1, opts: CycleOptions = {}): UnitCapabiliti
     hasAllyCritDmg: false,
     hasAllyAmp: false,
     maxSpGain: 0,
+    dotSkillCount: 0,
+    dotCoefTotal: 0,
+    hasAbsorbDot: false,
   };
   for (const sk of u.skills) {
     const dotTotal = sk.dots.reduce((a, d) => a + u.damagePerHit * d.coef * d.turns, 0);
@@ -463,6 +478,11 @@ export function capabilities(u: UnitV1, opts: CycleOptions = {}): UnitCapabiliti
       if (e.vuln.atk === 'magic' || e.vuln.atk === 'all') cap.vulnMagic = true;
     }
     if (e.spGain > cap.maxSpGain) cap.maxSpGain = e.spGain;
+    if (sk.dots.length > 0) {
+      cap.dotSkillCount += 1;
+      cap.dotCoefTotal += sk.dots.reduce((a, d) => a + d.coef * d.turns, 0);
+    }
+    if (e.buffs.some((b) => b.absorb)) cap.hasAbsorbDot = true;
     for (const b of e.buffs) {
       if (b.scope !== 'allies') continue;
       if (b.stat === 'atkPhys') cap.hasAllyAtkPhys = true;
@@ -533,12 +553,17 @@ export function buildTeamsV1(
   for (const u of mainSupports) used.add(u.boxIndex);
 
   // ---------- 1 队（垫队）：从剩余角色里选有跨队收益的（领域 / 对主 C 攻击类型生效的易伤 / SP 充能） ----------
+  const mainAbsorb = capOf(mainDps).hasAbsorbDot;
   const setupScore = (u: UnitV1): number => {
     const c = capOf(u);
     let s = 0;
     if (c.hasDomain) s += 1000;
     if (mainType === 'physical' ? c.vulnPhys : c.vulnMagic) s += 600;
     s += c.maxSpGain * 40;
+    // 主 C 有吸收型血气（斐杰圣诞皮）：垫队优先铺持续伤害供吸收（最多约 4 个 DOT 即可叠满 40 层，超出无收益）
+    if (mainAbsorb) {
+      s += Math.min(4, c.dotSkillCount) * 550 + Math.min(800, c.dotCoefTotal * 4);
+    }
     return s;
   };
   const setupUnits = allUnits

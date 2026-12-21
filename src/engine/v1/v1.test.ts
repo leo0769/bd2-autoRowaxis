@@ -323,3 +323,18 @@ describe('v1.4 血气 / 出血 / 属性互连', () => {
     expect(res.mainDpsName).toBe('斐杰');
   });
 });
+
+describe('v1.5 命中部位 / 弱点 / 双血气池', () => {
+  const ds = loadDataset();
+  it('rangeIndices 形状与 skillPartWeight：h80 有 2 个弱点部位（×2），范围越大命中部位越多', async () => {
+    const { rangeIndices, skillPartWeight } = await import('./range');
+    expect(rangeIndices(4, 6, 1).length).toBe(12); // 全屏
+    const rows = ds.bossPartRows['h80']!;
+    const boss = rows.map((r) => ({ grid: r.grid, weakDmg: r.weakDmg }));
+    const w = skillPartWeight(boss, 33, 1); // 圣誕主宰三叉戟
+    expect(w).toBeGreaterThan(1);
+    expect(w).toBeGreaterThanOrEqual(6); // 三叉戟命中多个部位（含弱点 ×2 后约 7）
+    expect(skillPartWeight(boss, 29, 1)).toBeGreaterThan(1); // 纯白圣诞
+    expect(skillPartWeight(undefined, 33, 1)).toBe(1);
+  });
+});
