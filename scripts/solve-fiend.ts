@@ -47,7 +47,7 @@ const t0 = Date.now();
 const res = solveFiendAutoMain(box.characters, ds, { ...cfg, beamWidth, enemyElement: boss?.element });
 const ms = Date.now() - t0;
 
-console.log(`== 魔兽追踪者 #${hunt.id} ${bossName}（属性 ${boss?.element ?? '?'}） · Lv.${level}/${maxLevel} · 数据 v${ds.meta.gameVersion} · 模型 v1.2 估算 ==`);
+console.log(`== 魔兽追踪者 #${hunt.id} ${bossName}（属性 ${boss?.element ?? '?'}） · Lv.${level}/${maxLevel} · 数据 v${ds.meta.gameVersion} · 模型 v1.4 估算 ==`);
 console.log(`规则: 全局 ${cfg.rounds} 回合 · SP 起始 ${cfg.spStart} / 每回合 +${cfg.spTurn} / 上限 ${cfg.spCap} · 普攻 +${cfg.basicSpGain ?? 1} SP · 求解 ${ms}ms`);
 console.log(`Boss 血量: ${fmt(bossHp)}（${big(bossHp)}） · box: ${box.characters.length} 角色 · 主 C: ${res.mainDpsName}（${res.mainDamageType === 'physical' ? '物理' : '魔法'}）`);
 console.log('主 C 候选实测: ' + res.candidates.map((c) => `${c.name}=${big(c.teamTotal)}`).join(' ｜ '));

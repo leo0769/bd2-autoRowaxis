@@ -11,7 +11,7 @@
 import type { BoxCharacter } from '../../box/types';
 import type { HuntDataset } from '../../data/types';
 
-export type StatKey = 'atkPhys' | 'atkMag' | 'crit' | 'critDmg' | 'elem' | 'amp';
+export type StatKey = 'atkPhys' | 'atkMag' | 'crit' | 'critDmg' | 'elem' | 'amp' | 'dotAmp';
 
 /** 属性编号（数据表）：1=火 2=风 3=光 4=暗 5=水 */
 const ELEMENT_NUM: Record<string, number> = {
@@ -34,6 +34,11 @@ export interface BuffSpec {
   value: number;
   turns: number;
   scope: 'allies' | 'self' | 'next';
+  /** 每次施放叠加层数 / 最大层数（血色 etc.，EnhancedDamage subType 16） */
+  overlapCount?: number;
+  overlapMax?: number;
+  /** 吸收敌人身上的持续伤害效果来叠层（AddBuffId） */
+  absorb?: boolean;
 }
 
 export interface VulnSpec {
@@ -82,6 +87,8 @@ export interface SkillV1 {
   dots: DotSpec[];
   /** 该技能可用的最佳爆发档位（无则 undefined） */
   burst?: BurstSpec;
+  /** 直伤按自身血气层数放大（如斐杰叛夜：每层血气造成 X% 魔法伤害） */
+  bloodScale?: boolean;
   effects: SkillEffects;
   resolved: boolean;
 }
@@ -149,8 +156,34 @@ export function parseSkillEffects(buffIds: number[] | undefined, dataset: HuntDa
       continue;
     }
     if (ct === 'EnhancedDamage' && v !== undefined && v > 0) {
+      const sub = typeof b['subType'] === 'number' ? (b['subType'] as number) : undefined;
       const scope: BuffSpec['scope'] = applyType === 1 ? 'allies' : applyType === 4 ? 'next' : 'self';
-      out.buffs.push({ stat: 'amp', value: v, turns: Math.max(1, turns || 1), scope });
+      const bs: BuffSpec = { stat: sub === 16 ? 'dotAmp' : 'amp', value: v, turns: Math.max(1, turns || 1), scope };
+      const oc = b['overLapCount'];
+      const om = b['overLapMax'];
+      if (typeof oc === 'number' && oc > 0) bs.overlapCount = oc;
+      if (typeof om === 'number' && om > 0) bs.overlapMax = om;
+      out.buffs.push(bs);
+      continue;
+    }
+    if (ct === 'HitTargetBuffGroupCountAddBuff') {
+      // 吸收敌人身上的持续伤害效果 → 叠加血色（dotAmp）：AddBuffId 指向真实叠层 buff
+      const addId = b['AddBuffId'];
+      if (addId !== undefined) {
+        const add = dataset.buffs[String(addId)] as Record<string, unknown> | undefined;
+        if (add && add['classType'] === 'EnhancedDamage' && add['subType'] === 16 && typeof add['buffValue'] === 'number') {
+          const om = typeof add['overLapMax'] === 'number' && add['overLapMax'] > 0 ? (add['overLapMax'] as number) : 40;
+          out.buffs.push({
+            stat: 'dotAmp',
+            value: add['buffValue'] as number,
+            turns: Math.max(1, typeof add['buffTurn'] === 'number' ? (add['buffTurn'] as number) : 6),
+            scope: 'self',
+            absorb: true,
+            overlapCount: 1,
+            overlapMax: om,
+          });
+        }
+      }
       continue;
     }
     if (ct === 'Vulnerable' && v !== undefined && v > 0) {
@@ -259,6 +292,9 @@ export function buildUnitsV1(characters: BoxCharacter[], dataset: HuntDataset): 
       }
       const hits = v.repeatCount && v.repeatCount > 0 ? v.repeatCount : 1;
       const effects = parseSkillEffects(v.buffId, dataset);
+      // 自身叠血气（非吸收型 dotAmp）且有直伤 → 伤害按血气层数放大
+      const selfBlood = effects.buffs.some((b) => b.stat === 'dotAmp' && b.scope === 'self' && !b.absorb && (b.overlapCount ?? 0) > 0);
+      const bloodScale = selfBlood && coef > 0;
       const baseDamage = coef > 0 ? damagePerHit * hits * coef : 0;
       return {
         costumeId: co.costumeId,
@@ -272,6 +308,7 @@ export function buildUnitsV1(characters: BoxCharacter[], dataset: HuntDataset): 
         isDamage: baseDamage > 0 || dots.length > 0,
         dots,
         burst: parseBurst(dataset.costumeBursts?.[String(co.costumeId)]),
+        bloodScale,
         effects,
         resolved: true,
       };
@@ -323,12 +360,13 @@ export function estimateCycleDamage(unit: UnitV1, opts: CycleOptions = {}): numb
   const spCap = opts.spCap ?? 20;
   const bg = opts.basicSpGain ?? 1;
   const allyGain = 4 * bg;
-  const adv = elementAdvantage(unit.element, opts.enemyElement);
-  // 面板单段伤害（含属性克制：克制时属性伤害 +0.5）
+  const adv = elementAdvantage(unit.element, opts.enemyElement) > 0 ? 1 : 0;
+  // 面板单段伤害：
+  // 规则：属性伤害（面板属性伤害 + 领域/属性增伤）只在属性克制时生效；克制时再 +50% 属性伤害
   const baseDph =
     unit.panel.attack *
     (1 + unit.panel.critChance * unit.panel.critDamage) *
-    (1 + unit.panel.elementDamage + adv);
+    (adv ? 1 + unit.panel.elementDamage + 0.5 : 1);
 
   interface S {
     sp: number;

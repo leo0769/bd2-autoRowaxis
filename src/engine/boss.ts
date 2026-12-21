@@ -55,13 +55,17 @@ export function huntMaxLevel(hunt: HuntEntry): number {
  * - 回合数：固定 10（第 11 回合进入「死亡时间」，battleDefault.deathTimeStartTurnPvE = 11）
  * - 普攻回 1 SP（游戏规则：普攻/推推回 1 SP）
  */
-export function defaultHuntConfig(dataset: HuntDataset, hunt: HuntEntry): BattleConfig {
+export function defaultHuntConfig(dataset: HuntDataset, hunt: HuntEntry): BattleConfig & { enemyElement?: number; bossPartCount?: number } {
   const deathTurn = dataset.battleDefault['deathTimeStartTurnPvE'] ?? 11;
+  const boss = dataset.chars.find((c) => c.id === hunt.bossCharId);
+  const parts = dataset.bossParts?.[`h${hunt.partsGroupId}`] ?? [];
   return {
     rounds: Math.max(1, deathTurn - 1),
     spStart: hunt.spStart ?? dataset.battleDefault['spStartPvECount'] ?? 15,
     spTurn: hunt.spTurn ?? 5,
     spCap: dataset.battleDefault['spMaxCount'] ?? 20,
     basicSpGain: 1,
+    enemyElement: boss?.element,
+    bossPartCount: parts.length > 0 ? parts.length : 1,
   };
 }

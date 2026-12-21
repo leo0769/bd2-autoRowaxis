@@ -170,3 +170,13 @@ flowchart LR
 - **属性克制**：克制关系 水→火→风→水、光↔暗；克制时属性伤害 +0.5（即 50% 属性增伤乘区）；`enemyElement` 由 Boss 角色表 `element` 给出（1 火 / 2 风 / 3 光 / 4 暗 / 5 水）。
 - **主 C**：`estimateCycleDamage(unit, {rounds, spStart, spTurn, spCap, basicSpGain, enemyElement})`——单角色 10 回合，每回合 SP 收入 = 每回合增长 + 4 名普攻队友回 SP，含冷却、爆发档、DOT、克制；`solveFiendAutoMain` 取循环榜前 4 候选，逐个 `buildTeamsV1(..., mainDpsBoxIndex)` 建队并模拟，取队伍总伤最高者。
 - 仍未建模：连锁、命中格数、Boss 条件技能/阵亡、潜能节点、真实乘区校准。
+
+
+### 9.5 v1.4 第三轮修正：属性 / 出血 / 血气 / 连锁真正的互联（2026-12-21）
+
+1. **属性伤害仅克制生效**：`perHitDamage`：`elem = adv ? max(0, 面板属性伤害 + elem增益 + 0.5) : 0`；非克制时属性伤害整区为 0（此前无条件计入，导致光属性满配角色打光 Boss 虚高近 2 倍）。
+2. **DOT 实时面板**：回合末按施放者**当前**面板与 buff 重算（同队在场才吃队内增益，换队后仅裸面板）；同名 DOT 刷新不叠加、不同服装共存；DOT 不吃连锁但吃增伤/易伤/暴击/克制。
+3. **血气（dotAmp）**：`EnhancedDamage subType=16` 叠层；`overLapCount/overLapMax`；`HitTargetBuffGroupCountAddBuff`（吸收）按敌人持续伤害效果数（× Boss 部位数）叠层；每层 +5% 持续伤害。叛夜直伤 `bloodScale` 按血气层数线性放大（× max(1, 层数)）。
+4. **连锁**：每段命中 +1，每层 +10%（`chainDamageValue`），单人行动序列内逐段累加，回合末清 0；多段技能在辅助/多段队友之后收益更高。
+5. **实测**：#80 光 Lv.1 主 C=斐杰（934.5万候选 / 1002.4万终值）> 伊柯利普斯 853.3万 > 神圣悠丝缇亚 473.1万；#79 暗 Lv.1 主 C=神圣悠丝缇亚 1555.6万。
+6. **未做**：弱点部位（`weakDmg` 乘区、攻击范围网格、站位列）、潜能、防御/减抗、爆发出血/伤害量分流、战报校准。

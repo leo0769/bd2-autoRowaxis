@@ -50,7 +50,7 @@ describe('boss hp & level rules', () => {
 
   it('defaultHuntConfig：SP 上限 20（battleDefault.spMaxCount），回合数 10（死亡时间前）', () => {
     const c79 = defaultHuntConfig(ds, h79);
-    expect(c79).toEqual({ rounds: 10, spStart: 15, spTurn: 5, spCap: 20, basicSpGain: 1 });
+    expect(c79).toEqual({ rounds: 10, spStart: 15, spTurn: 5, spCap: 20, basicSpGain: 1, enemyElement: 4, bossPartCount: ds.bossParts['h79']?.length ?? 1 });
     const c1 = defaultHuntConfig(ds, h1);
     expect(c1.spStart).toBe(20);
     expect(c1.spCap).toBe(20);

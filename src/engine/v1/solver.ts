@@ -1,17 +1,29 @@
 /**
- * v1 多队排轴求解器：
+ * v1 多队排轴求解器（v1.4）：
  *  - 全局 10 回合时间线（T1..T10，第 11 回合死亡时间）；
  *  - 队伍按 1→2→3 顺序出场，只能在回合边界切到下一队（切换后旧队不再出场）；
  *  - 1 队=垫队（领域/易伤/SP 充能），2 队=主队（主 C+队内拐），3 队=补伤；
- *  - 支持：属性/暴击/暴伤/属性伤害/伤害增幅 增益、易伤、领域、SP 回复（普攻+1）；
+ *  - 支持：属性/暴击/暴伤/属性伤害/伤害增幅/持续伤害增幅（血色）增益、易伤、领域、SP 回复；
+ *  - 属性伤害只在「属性克制」时生效（克制 +50% 属性伤害）；每段命中叠连锁（每层 +10%）；
+ *  - 持续伤害（出血/DOT）：回合末结算，按施放者当前面板+buff 重算，重复施放刷新不叠加，不同服装共存；
+ *  - 爆发（costumeBursts）：额外 SP 换倍率（最强伤害技能可选）。
  *  - 用 Beam Search 在「是否换队 × 每回合 5 个槽位的动作选择」上求累计伤害最大。
  */
 import type { HuntDataset } from '../../data/types';
-import { buildTeamsV1, buildUnitsV1, elementAdvantage, rankMainCandidates, type SkillV1, type StatKey, type TeamPlanV1, type UnitV1 } from './model';
+import {
+  buildTeamsV1,
+  buildUnitsV1,
+  elementAdvantage,
+  rankMainCandidates,
+  type SkillV1,
+  type StatKey,
+  type TeamPlanV1,
+  type UnitV1,
+} from './model';
 import type { BoxCharacter } from '../../box/types';
 
 export interface V1Config {
-  /** Boss 属性（属性克制 +50% 属性伤害；缺省不计算克制） */
+  /** Boss 属性（属性克制 +50% 属性伤害；缺省不计算克制，此时属性伤害不生效） */
   enemyElement?: number | string;
   rounds: number;
   spStart: number;
@@ -19,6 +31,10 @@ export interface V1Config {
   spCap: number;
   /** 普攻恢复 SP，缺省 1 */
   basicSpGain?: number;
+  /** 每层连锁增伤（缺省取 battleDefault.chainDamageValue=0.1） */
+  chainRate?: number;
+  /** Boss 部位数（吸收类血气叠层：每个部位的持续伤害各计 1 个效果） */
+  bossPartCount?: number;
   beamWidth?: number;
 }
 
@@ -26,10 +42,28 @@ interface BuffInst {
   stat: StatKey;
   value: number;
   remaining: number;
+  /** 叠层数（dotAmp / 血色） */
+  stacks?: number;
+  overlapMax?: number;
 }
 interface VulnInst {
   atk: 'physical' | 'magic';
   value: number;
+  remaining: number;
+}
+interface DomainInst {
+  stat: StatKey;
+  value: number;
+  remaining: number;
+}
+/** 持续伤害（挂在 Boss 身上，换队保留；回合末按施放者当前面板+buff 结算） */
+interface DotInst {
+  teamIdx: number;
+  slot: number;
+  costumeId: number;
+  dotIndex: number;
+  /** 每回合系数（含爆发倍率） */
+  coef: number;
   remaining: number;
 }
 
@@ -46,21 +80,6 @@ function applyVulnList(list: VulnInst[], v: { atk: 'physical' | 'magic' | 'all';
     }
   }
   return out;
-}
-interface DomainInst {
-  stat: StatKey;
-  value: number;
-  remaining: number;
-}
-
-/** 持续伤害（挂在 Boss 身上，换队保留；回合末结算） */
-interface DotInst {
-  teamIdx: number;
-  slot: number;
-  costumeId: number;
-  dotIndex: number;
-  perTurn: number;
-  remaining: number;
 }
 
 export interface V1Step {
@@ -111,7 +130,7 @@ export interface V1SolveResult {
   rounds: V1RoundLog[];
   totalDamage: number;
   teamDamage: number[];
-  teamRounds: number[][]; // 每队出场的全局回合号
+  teamRounds: number[][];
   totalRounds: number;
 }
 
@@ -141,23 +160,53 @@ function zeroCds(team: TeamPlanV1): number[] {
   return new Array<number>(team.units.reduce((a, u) => a + u.skills.length, 0)).fill(0);
 }
 
-function addBuff(list: BuffInst[], stat: StatKey, value: number, turns: number): BuffInst[] {
-  // 相同 stat+value 视为同名效果：刷新不叠加；不同来源（不同数值）允许叠加
+/** 施加/刷新一个增益：dotAmp 按层叠加（上限 overlapMax，回合刷新）；普通效果同值刷新不叠加 */
+function applyBuff(
+  list: BuffInst[],
+  stat: StatKey,
+  value: number,
+  turns: number,
+  overlapCount?: number,
+  overlapMax?: number,
+): BuffInst[] {
+  if (stat === 'dotAmp' && overlapCount !== undefined && overlapCount > 0) {
+    const idx = list.findIndex((b) => b.stat === 'dotAmp' && Math.abs(b.value - value) < 1e-9);
+    if (idx >= 0) {
+      const old = list[idx]!;
+      const cap = overlapMax ?? old.overlapMax ?? 99;
+      const out = list.slice();
+      out[idx] = {
+        ...old,
+        stacks: Math.min(cap, (old.stacks ?? 1) + overlapCount),
+        remaining: Math.max(old.remaining, turns),
+        overlapMax: cap,
+      };
+      return out;
+    }
+    return [...list, { stat, value, remaining: turns, stacks: overlapCount, overlapMax: overlapMax ?? 99 }];
+  }
   const out = list.filter((b) => !(b.stat === stat && Math.abs(b.value - value) < 1e-9));
   out.push({ stat, value, remaining: turns });
   return out;
 }
 
+/** 当前 dotAmp（血气）总层数 */
+function dotAmpStacks(buffs: BuffInst[]): number {
+  let s = 0;
+  for (const b of buffs) if (b.stat === 'dotAmp') s += b.stacks ?? 1;
+  return s;
+}
+
 function sumStat(buffs: BuffInst[], domains: DomainInst[], key: StatKey): number {
   let s = 0;
-  for (const b of buffs) if (b.stat === key) s += b.value;
+  for (const b of buffs) if (b.stat === key) s += b.value * (b.stacks ?? 1);
   for (const d of domains) if (d.stat === key) s += d.value;
   return s;
 }
 
-function unitDamage(
+/** 单段伤害系数（1 段、系数 1）：面板 × 攻击增益 × 暴击期望 × 克制属性乘区 × 增伤 × 易伤 */
+function perHitDamage(
   unit: UnitV1,
-  skill: { coefPerHit: number; hits: number; isBasic?: boolean },
   buffs: BuffInst[],
   domains: DomainInst[],
   vulns: VulnInst[],
@@ -172,13 +221,45 @@ function unitDamage(
   const critChance = Math.max(0, Math.min(1, unit.panel.critChance + critAdd));
   const critDamage = Math.max(0, unit.panel.critDamage + critDmgAdd);
   const critMult = 1 + critChance * critDamage;
-  const elem = Math.max(0, unit.panel.elementDamage + elemAdd + elementAdvantage(unit.element, enemyElement));
+  // 属性伤害只在克制时生效：面板属性伤害 + 属性增伤增益 + 克制 50%
+  const adv = elementAdvantage(unit.element, enemyElement) > 0;
+  const elem = adv ? Math.max(0, unit.panel.elementDamage + elemAdd + 0.5) : 0;
   let vuln = 0;
-  for (const v of vulns) {
-    if (v.atk === unit.attackType) vuln = Math.max(vuln, v.value);
-  }
-  const perHit = unit.panel.attack * (1 + atkAdd) * critMult * (1 + elem) * (1 + ampAdd) * (1 + vuln);
-  return perHit * skill.hits * skill.coefPerHit;
+  for (const v of vulns) if (v.atk === unit.attackType) vuln = Math.max(vuln, v.value);
+  const attack = unit.panel.attack * (1 + atkAdd);
+  return attack * critMult * (1 + elem) * (1 + ampAdd) * (1 + vuln);
+}
+
+/** 技能直伤（逐段吃连锁：每命中 1 段 +率，段内顺序累加） */
+function directDamage(
+  unit: UnitV1,
+  coef: number,
+  hits: number,
+  buffs: BuffInst[],
+  domains: DomainInst[],
+  vulns: VulnInst[],
+  enemyElement: number | string | undefined,
+  chain: number,
+  chainRate: number,
+  burstMult: number,
+): number {
+  const base = perHitDamage(unit, buffs, domains, vulns, enemyElement) * coef * burstMult;
+  // sum_{i=0..hits-1} (1 + chainRate*(chain+i))
+  const chainMult = hits * (1 + chainRate * chain) + chainRate * ((hits * (hits - 1)) / 2);
+  return base * chainMult;
+}
+
+/** DOT 每回合伤害：按施放者当前面板+buff 重算，受持续伤害增幅（dotAmp/血色）加成，不吃连锁 */
+function dotTickDamage(
+  unit: UnitV1,
+  coef: number,
+  ownerBuffs: BuffInst[],
+  domains: DomainInst[],
+  vulns: VulnInst[],
+  enemyElement?: number | string,
+): number {
+  const dotAmp = sumStat(ownerBuffs, domains, 'dotAmp');
+  return perHitDamage(unit, ownerBuffs, domains, vulns, enemyElement) * coef * (1 + dotAmp);
 }
 
 interface Option {
@@ -196,11 +277,17 @@ function skillSupportScore(sk: SkillV1): number {
   return s;
 }
 
+function skillTotalCoef(sk: SkillV1): number {
+  const direct = sk.coefPerHit * sk.hits;
+  const dot = sk.dots.reduce((a, d) => a + d.coef * d.turns, 0);
+  return direct + dot;
+}
+
 function optionsForUnit(unit: UnitV1): Option[] {
   const opts: Option[] = [{ skill: null }];
   const dmg = unit.skills
     .filter((s) => s.isDamage)
-    .sort((a, b) => b.baseDamage / Math.max(1, b.sp) - a.baseDamage / Math.max(1, a.sp) || a.costumeId - b.costumeId)[0];
+    .sort((a, b) => skillTotalCoef(b) / Math.max(1, b.sp) - skillTotalCoef(a) / Math.max(1, a.sp) || a.costumeId - b.costumeId)[0];
   const supps = unit.skills
     .filter((s) => skillSupportScore(s) > 0)
     .filter((s) => s !== dmg)
@@ -211,7 +298,6 @@ function optionsForUnit(unit: UnitV1): Option[] {
     if (s && !seen.has(s.costumeId)) {
       seen.add(s.costumeId);
       opts.push({ skill: s });
-      // 最强伤害技能的爆发档（额外 SP 换倍率）
       if (s === dmg && s.burst) opts.push({ skill: s, burst: true });
     }
   }
@@ -219,11 +305,13 @@ function optionsForUnit(unit: UnitV1): Option[] {
 }
 
 function stateKey(s: State): string {
-  const allyKey = s.ally.map((list) => list.map((b) => `${b.stat}:${b.value}:${b.remaining}`).sort().join(',')).join('|');
+  const allyKey = s.ally
+    .map((list) => list.map((b) => `${b.stat}:${b.value}:${b.stacks ?? 1}:${b.remaining}`).sort().join(','))
+    .join('|');
   const domKey = s.domains.map((d) => `${d.stat}:${d.value}:${d.remaining}`).sort().join(',');
   const vulnKey = s.vulns.map((v) => `${v.atk}:${v.value}:${v.remaining}`).sort().join(',');
   const dotKey = s.dots
-    .map((d) => `${d.teamIdx}:${d.slot}:${d.costumeId}:${d.dotIndex}:${Math.round(d.perTurn)}:${d.remaining}`)
+    .map((d) => `${d.teamIdx}:${d.slot}:${d.costumeId}:${d.dotIndex}:${d.coef}:${d.remaining}`)
     .sort()
     .join(',');
   return `${s.teamIdx}#${s.sp}#${s.cds.join(',')}#${allyKey}#${domKey}#${vulnKey}#${dotKey}`;
@@ -237,20 +325,28 @@ export interface SolveV1Options extends V1Config {
 
 export function solveFiendV1(characters: BoxCharacter[], dataset: HuntDataset, cfg: SolveV1Options): V1SolveResult {
   const units = buildUnitsV1(characters, dataset);
-  const built = buildTeamsV1(units, cfg.maxTeamSize ?? 5, {
-    rounds: cfg.rounds,
-    spStart: cfg.spStart,
-    spTurn: cfg.spTurn,
-    spCap: cfg.spCap,
-    basicSpGain: cfg.basicSpGain ?? 1,
-    enemyElement: cfg.enemyElement,
-  }, cfg.mainDpsBoxIndex);
+  const built = buildTeamsV1(
+    units,
+    cfg.maxTeamSize ?? 5,
+    {
+      rounds: cfg.rounds,
+      spStart: cfg.spStart,
+      spTurn: cfg.spTurn,
+      spCap: cfg.spCap,
+      basicSpGain: cfg.basicSpGain ?? 1,
+      enemyElement: cfg.enemyElement,
+    },
+    cfg.mainDpsBoxIndex,
+  );
   const teams = built.teams;
   const beamWidth = Math.max(1, cfg.beamWidth ?? 16);
+  const basicGain = cfg.basicSpGain ?? 1;
+  const chainRate = cfg.chainRate ?? (typeof dataset.battleDefault?.chainDamageValue === 'number' ? dataset.battleDefault.chainDamageValue : 0.1);
+  const enemyElement = cfg.enemyElement;
+  const parts = Math.max(1, cfg.bossPartCount ?? 1);
 
   const layouts = teams.map((t) => offsetsOf(t));
   const teamOptions = teams.map((t) => t.units.map((u) => optionsForUnit(u)));
-  const basicGain = cfg.basicSpGain ?? 1;
 
   let beam: State[] = [
     {
@@ -269,7 +365,6 @@ export function solveFiendV1(characters: BoxCharacter[], dataset: HuntDataset, c
   for (let r = 1; r <= cfg.rounds; r++) {
     const nextMap = new Map<string, State>();
     for (const prev of beam) {
-      // 可选的队伍：留在当前队；或（r>1 时）切换到下一队
       const teamChoices: Array<{ teamIdx: number; switched: boolean }> = [{ teamIdx: prev.teamIdx, switched: false }];
       if (r > 1 && prev.teamIdx + 1 < teams.length) {
         teamChoices.push({ teamIdx: prev.teamIdx + 1, switched: true });
@@ -297,6 +392,7 @@ export function solveFiendV1(characters: BoxCharacter[], dataset: HuntDataset, c
           domains0 = r === 1 ? [] : prev.domains.map((d) => ({ ...d, remaining: d.remaining - 1 })).filter((d) => d.remaining > 0);
           vulns0 = r === 1 ? [] : prev.vulns.map((v) => ({ ...v, remaining: v.remaining - 1 })).filter((v) => v.remaining > 0);
         }
+        // dots 已在上一回合末递减，这里不重复递减；换队保留
 
         const steps: V1Step[] = [];
         const offs = layouts[choice.teamIdx]!;
@@ -311,15 +407,22 @@ export function solveFiendV1(characters: BoxCharacter[], dataset: HuntDataset, c
           dots: DotInst[],
           pendingNext: BuffInst[],
           roundDamage: number,
+          chain: number,
         ) => {
           if (slot === unitCount) {
-            const plan: V1PlanRound[] = [...prev.plan, { teamIdx: choice.teamIdx, switched: choice.switched, steps: steps.slice() }];
-            // 回合末结算 DOT，并递减持续回合
+            // ---- 回合末：DOT 结算（按施放者当前面板+buff 重算） ----
             let tick = 0;
-            for (const d of dots) tick += d.perTurn;
-            const dotsNext = dots
-              .map((d) => ({ ...d, remaining: d.remaining - 1 }))
-              .filter((d) => d.remaining > 0);
+            for (const d of dots) {
+              const owner = teams[d.teamIdx]?.units[d.slot];
+              if (!owner) continue;
+              const ownerBuffs = d.teamIdx === choice.teamIdx ? (ally[d.slot] ?? []) : [];
+              tick += dotTickDamage(owner, d.coef, ownerBuffs, domains, vulns, enemyElement);
+            }
+            const dotsNext = dots.map((d) => ({ ...d, remaining: d.remaining - 1 })).filter((d) => d.remaining > 0);
+            const plan: V1PlanRound[] = [
+              ...prev.plan,
+              { teamIdx: choice.teamIdx, switched: choice.switched, steps: steps.slice() },
+            ];
             const st: State = {
               teamIdx: choice.teamIdx,
               sp,
@@ -339,36 +442,31 @@ export function solveFiendV1(characters: BoxCharacter[], dataset: HuntDataset, c
 
           const unit = team.units[slot]!;
           const baseOff = offs[slot]!;
-          // 进入该单位行动前，结算「下一名友军」类效果
           let allyHere = ally;
           if (pendingNext.length > 0) {
             allyHere = ally.map((l, i) => {
               if (i !== slot) return l;
               let nl = l;
-              for (const b of pendingNext) nl = addBuff(nl, b.stat, b.value, b.remaining);
+              for (const b of pendingNext) nl = applyBuff(nl, b.stat, b.value, b.remaining);
               return nl;
             });
           }
-          const pendingAfter = [] as BuffInst[];
+          const curBuffs = allyHere[slot]!;
+          const snapshot = () => ({
+            ally: allyHere.map((l) => l.slice()),
+            domains: domains.slice(),
+            vulns: vulns.slice(),
+            dots: dots.slice(),
+          });
 
           for (const opt of teamOptions[choice.teamIdx]![slot]!) {
             if (opt.skill === null) {
-              const dmg = unitDamage(unit, { coefPerHit: 1, hits: 1, isBasic: true }, allyHere[slot]!, domains, vulns, cfg.enemyElement);
+              const dmg = directDamage(unit, 1, 1, curBuffs, domains, vulns, enemyElement, chain, chainRate, 1);
               const gain = Math.min(basicGain, cfg.spCap - sp);
+              const snap = snapshot();
               steps.push({ slot, costumeId: null });
-              dfs(
-                slot + 1,
-                sp + gain,
-                cds,
-                allyHere,
-                domains,
-                vulns,
-                dots,
-                [],
-                roundDamage + dmg,
-              );
+              dfs(slot + 1, sp + gain, cds, snap.ally, snap.domains, snap.vulns, snap.dots, [], roundDamage + dmg, chain + 1);
               steps.pop();
-              void pendingAfter;
               continue;
             }
             const sk = opt.skill;
@@ -379,15 +477,20 @@ export function solveFiendV1(characters: BoxCharacter[], dataset: HuntDataset, c
             const mult = useBurst ? sk.burst!.multiplier : 1;
             if (sk.sp + burstCost > sp) continue;
 
-            const directDmg = sk.coefPerHit > 0
-              ? unitDamage(unit, { coefPerHit: sk.coefPerHit, hits: sk.hits }, allyHere[slot]!, domains, vulns, cfg.enemyElement)
-              : 0;
-            const dmg = directDmg * mult;
-            const dotRows = sk.dots.map((d, di) => ({
-              di,
-              perTurn: unitDamage(unit, { coefPerHit: d.coef, hits: 1 }, allyHere[slot]!, domains, vulns, cfg.enemyElement) * mult,
-              turns: d.turns,
-            }));
+            const hits = sk.coefPerHit > 0 ? sk.hits : 0;
+            // 血气放大直伤：按当前血气层数 + 本技能自身叠加层数（自身血气先于攻击生效）
+            let bloodFactor = 1;
+            if (sk.bloodScale) {
+              const ownInc = sk.effects.buffs
+                .filter((b) => b.stat === 'dotAmp' && b.scope === 'self' && !b.absorb)
+                .reduce((a, b) => a + (b.overlapCount ?? 0), 0);
+              bloodFactor = Math.max(1, dotAmpStacks(curBuffs) + ownInc);
+            }
+            const dmg =
+              hits > 0
+                ? directDamage(unit, sk.coefPerHit, hits, curBuffs, domains, vulns, enemyElement, chain, chainRate, mult) * bloodFactor
+                : 0;
+            const chainAfter = chain + hits;
             const newSp = Math.min(cfg.spCap, sp - sk.sp - burstCost + sk.effects.spGain);
             const newCds = cds.slice();
             if (sk.cooldown > 0) newCds[flat] = sk.cooldown;
@@ -402,51 +505,68 @@ export function solveFiendV1(characters: BoxCharacter[], dataset: HuntDataset, c
               newDomains = domains.filter((d) => !(d.stat === dstat && Math.abs(d.value - sk.effects.domain!.value) < 1e-9));
               newDomains.push({ stat: dstat, value: sk.effects.domain.value, remaining: sk.effects.domain.turns });
             }
-            if (sk.effects.vuln) {
-              newVulns = applyVulnList(vulns, sk.effects.vuln);
-            }
+            if (sk.effects.vuln) newVulns = applyVulnList(vulns, sk.effects.vuln);
             if (sk.effects.buffs.length > 0) {
               newAlly = allyHere.map((l) => l.slice());
               for (const b of sk.effects.buffs) {
                 if (b.scope === 'next') {
-                  nextPending.push({ stat: b.stat, value: b.value, remaining: b.turns });
+                  nextPending.push({ stat: b.stat, value: b.value, remaining: b.turns, stacks: b.overlapCount, overlapMax: b.overlapMax });
                 } else if (b.scope === 'allies') {
-                  newAlly = newAlly.map((l) => addBuff(l, b.stat, b.value, b.turns));
+                  newAlly = newAlly.map((l) =>
+                    applyBuff(l, b.stat, b.value, b.turns, b.absorb ? Math.max(1, dots.length * parts) : b.overlapCount, b.overlapMax),
+                  );
                 } else {
-                  newAlly[slot] = addBuff(newAlly[slot]!, b.stat, b.value, b.turns);
+                  const inc: number = b.absorb ? dots.length * parts : (b.overlapCount ?? 0);
+                  if (b.absorb && inc <= 0) continue; // 没有可吸收的持续伤害 → 不叠层
+                  newAlly[slot] = applyBuff(newAlly[slot]!, b.stat, b.value, b.turns, inc > 0 ? inc : undefined, b.overlapMax);
                 }
               }
             }
 
             let newDots = dots;
-            if (dotRows.length > 0) {
-              newDots = dots.filter(
-                (d) =>
-                  !(
-                    d.teamIdx === choice.teamIdx &&
-                    d.slot === slot &&
-                    d.costumeId === sk.costumeId
-                  ),
-              );
-              for (const row of dotRows) {
+            if (sk.dots.length > 0) {
+              newDots = dots.filter((d) => !(d.teamIdx === choice.teamIdx && d.slot === slot && d.costumeId === sk.costumeId));
+              sk.dots.forEach((d, di) => {
                 newDots.push({
                   teamIdx: choice.teamIdx,
                   slot,
                   costumeId: sk.costumeId,
-                  dotIndex: row.di,
-                  perTurn: row.perTurn,
-                  remaining: row.turns,
+                  dotIndex: di,
+                  coef: d.coef * mult,
+                  remaining: d.turns,
                 });
-              }
+              });
             }
 
             steps.push({ slot, costumeId: sk.costumeId, burst: useBurst || undefined });
-            dfs(slot + 1, newSp, newCds, newAlly, newDomains, newVulns, newDots, nextPending, roundDamage + dmg);
+            dfs(
+              slot + 1,
+              newSp,
+              newCds,
+              newAlly,
+              newDomains,
+              newVulns,
+              newDots,
+              nextPending,
+              roundDamage + dmg,
+              chainAfter,
+            );
             steps.pop();
           }
         };
 
-        dfs(0, spStart, cds0, ally0.map((l) => l.slice()), domains0.slice(), vulns0.slice(), prev.dots, [], 0);
+        dfs(
+          0,
+          spStart,
+          cds0,
+          ally0.map((l) => l.slice()),
+          domains0.slice(),
+          vulns0.slice(),
+          prev.dots,
+          [],
+          0,
+          0,
+        );
       }
     }
 
@@ -458,8 +578,7 @@ export function solveFiendV1(characters: BoxCharacter[], dataset: HuntDataset, c
   let best = beam[0]!;
   for (const s of beam) if (s.damage > best.damage) best = s;
 
-  // 用确定性 replay 生成逐回合日志并校验伤害一致
-  const replayed = replayV1(teams, best.plan, cfg);
+  const replayed = replayV1(teams, best.plan, { ...cfg, chainRate });
   if (Math.abs(replayed.totalDamage - best.damage) > 1e-4 * Math.max(1, best.damage)) {
     throw new Error(`v1 求解与回放不一致：${best.damage} vs ${replayed.totalDamage}`);
   }
@@ -486,6 +605,9 @@ export function replayV1(teams: TeamPlanV1[], plan: V1PlanRound[], cfg: V1Config
   const teamDamage = teams.map(() => 0);
   const teamRounds: number[][] = teams.map(() => []);
   const basicGain = cfg.basicSpGain ?? 1;
+  const chainRate = cfg.chainRate ?? 0.1;
+  const enemyElement = cfg.enemyElement;
+  const parts = Math.max(1, cfg.bossPartCount ?? 1);
   let sp = Math.min(cfg.spCap, cfg.spStart);
   let cds = zeroCds(teams[0]!);
   let ally: BuffInst[][] = teams[0]!.units.map(() => []);
@@ -518,17 +640,18 @@ export function replayV1(teams: TeamPlanV1[], plan: V1PlanRound[], cfg: V1Config
     const actions: V1ActionLog[] = [];
     let pending: BuffInst[] = [];
     let roundDamage = 0;
+    let chain = 0;
 
     for (const step of pr.steps) {
       const unit = team.units[step.slot];
       if (!unit) continue;
-      // 结算「下一名友军」效果
       if (pending.length > 0) {
-        for (const b of pending) ally[step.slot] = addBuff(ally[step.slot]!, b.stat, b.value, b.remaining);
+        for (const b of pending) ally[step.slot] = applyBuff(ally[step.slot]!, b.stat, b.value, b.remaining);
         pending = [];
       }
       if (step.costumeId === null) {
-        const dmg = unitDamage(unit, { coefPerHit: 1, hits: 1, isBasic: true }, ally[step.slot]!, domains, vulns, cfg.enemyElement);
+        const dmg = directDamage(unit, 1, 1, ally[step.slot]!, domains, vulns, enemyElement, chain, chainRate, 1);
+        chain += 1;
         const gain = Math.min(basicGain, cfg.spCap - sp);
         sp += gain;
         roundDamage += dmg;
@@ -553,21 +676,28 @@ export function replayV1(teams: TeamPlanV1[], plan: V1PlanRound[], cfg: V1Config
       const useBurst = step.burst === true && !!sk.burst;
       const burstCost = useBurst ? sk.burst!.spCost : 0;
       const mult = useBurst ? sk.burst!.multiplier : 1;
-      const directDmg = sk.coefPerHit > 0
-        ? unitDamage(unit, { coefPerHit: sk.coefPerHit, hits: sk.hits }, ally[step.slot]!, domains, vulns, cfg.enemyElement)
-        : 0;
-      const dmg = directDmg * mult;
+      const hits = sk.coefPerHit > 0 ? sk.hits : 0;
+      let bloodFactor = 1;
+      if (sk.bloodScale) {
+        const ownInc = sk.effects.buffs
+          .filter((b) => b.stat === 'dotAmp' && b.scope === 'self' && !b.absorb)
+          .reduce((a, b) => a + (b.overlapCount ?? 0), 0);
+        bloodFactor = Math.max(1, dotAmpStacks(ally[step.slot] ?? []) + ownInc);
+      }
+      const dmg = hits > 0 ? directDamage(unit, sk.coefPerHit, hits, ally[step.slot]!, domains, vulns, enemyElement, chain, chainRate, mult) * bloodFactor : 0;
+      chain += hits;
+
+      // 吸收：按施放前敌人身上的持续伤害效果数（× 部位数）叠层
+      const absorbCount = dots.length * parts;
       if (sk.dots.length > 0) {
-        dots = dots.filter(
-          (d) => !(d.teamIdx === pr.teamIdx && d.slot === step.slot && d.costumeId === sk.costumeId),
-        );
+        dots = dots.filter((d) => !(d.teamIdx === pr.teamIdx && d.slot === step.slot && d.costumeId === sk.costumeId));
         sk.dots.forEach((d, di) => {
           dots.push({
             teamIdx: pr.teamIdx,
             slot: step.slot,
             costumeId: sk.costumeId,
             dotIndex: di,
-            perTurn: unitDamage(unit, { coefPerHit: d.coef, hits: 1 }, ally[step.slot]!, domains, vulns, cfg.enemyElement) * mult,
+            coef: d.coef * mult,
             remaining: d.turns,
           });
         });
@@ -589,17 +719,26 @@ export function replayV1(teams: TeamPlanV1[], plan: V1PlanRound[], cfg: V1Config
         effParts.push(`易伤+${Math.round(v.value * 100)}%(${v.turns}回合)`);
       }
       if (sk.dots.length > 0) {
-        for (const d of sk.dots) effParts.push(`持续伤害${Math.round(d.coef * 100)}%/回合(${d.turns}回合)`);
+        for (const d of sk.dots) effParts.push(`持续伤害${Math.round(d.coef * mult * 100)}%/回合(${d.turns}回合)`);
       }
       if (useBurst) effParts.push(`爆发×${sk.burst!.multiplier}`);
       for (const b of sk.effects.buffs) {
-        effParts.push(`${statLabel(b.stat)}+${Math.round(b.value * 100)}%(${b.turns}回合)`);
-        if (b.scope === 'next') {
-          pending.push({ stat: b.stat, value: b.value, remaining: b.turns });
-        } else if (b.scope === 'allies') {
-          ally = ally.map((l) => addBuff(l, b.stat, b.value, b.turns));
+        const label = statLabel(b.stat);
+        if (b.stat === 'dotAmp') {
+          const inc: number = b.absorb ? absorbCount : (b.overlapCount ?? 0);
+          if (b.absorb && inc <= 0) continue;
+          if (inc > 0) effParts.push(`${label}+${Math.round(b.value * 100)}%×${inc}层`);
+          else effParts.push(`${label}+${Math.round(b.value * 100)}%(${b.turns}回合)`);
         } else {
-          ally[step.slot] = addBuff(ally[step.slot]!, b.stat, b.value, b.turns);
+          effParts.push(`${label}+${Math.round(b.value * 100)}%(${b.turns}回合)`);
+        }
+        if (b.scope === 'next') {
+          pending.push({ stat: b.stat, value: b.value, remaining: b.turns, stacks: b.overlapCount, overlapMax: b.overlapMax });
+        } else if (b.scope === 'allies') {
+          ally = ally.map((l) => applyBuff(l, b.stat, b.value, b.turns, b.absorb ? absorbCount : b.overlapCount, b.overlapMax));
+        } else {
+          const inc: number = b.absorb ? absorbCount : (b.overlapCount ?? 0);
+          ally[step.slot] = applyBuff(ally[step.slot]!, b.stat, b.value, b.turns, inc > 0 ? inc : undefined, b.overlapMax);
         }
       }
       roundDamage += dmg;
@@ -618,17 +757,24 @@ export function replayV1(teams: TeamPlanV1[], plan: V1PlanRound[], cfg: V1Config
         effectSummary: effParts.join('、'),
       });
     }
-    // 回合末 DOT 结算并递减
+
+    // 回合末 DOT 结算（按施放者当前面板+buff；换队则无 buff）并递减
     let dotDamage = 0;
     for (const d of dots) {
-      dotDamage += d.perTurn;
-      teamDamage[d.teamIdx] = (teamDamage[d.teamIdx] ?? 0) + d.perTurn;
+      const ownerTeam = teams[d.teamIdx];
+      const owner = ownerTeam?.units[d.slot];
+      if (!owner) continue;
+      const ownerBuffs = d.teamIdx === pr.teamIdx ? (ally[d.slot] ?? []) : [];
+      const dmg = dotTickDamage(owner, d.coef, ownerBuffs, domains, vulns, enemyElement);
+      dotDamage += dmg;
+      teamDamage[d.teamIdx] = (teamDamage[d.teamIdx] ?? 0) + dmg;
     }
     if (dotDamage > 0) {
       roundDamage += dotDamage;
       total += dotDamage;
-      dots = dots.map((d) => ({ ...d, remaining: d.remaining - 1 })).filter((d) => d.remaining > 0);
     }
+    dots = dots.map((d) => ({ ...d, remaining: d.remaining - 1 })).filter((d) => d.remaining > 0);
+
     rounds.push({
       round: r,
       teamIdx: pr.teamIdx,
@@ -658,6 +804,8 @@ function statLabel(stat: StatKey): string {
       return '属性伤害';
     case 'amp':
       return '伤害增幅';
+    case 'dotAmp':
+      return '持续伤害增幅';
   }
 }
 
@@ -665,21 +813,17 @@ function statLabel(stat: StatKey): string {
 export interface MainCandidateResult {
   boxIndex: number;
   name: string;
-  /** 循环估算（排序依据） */
   cycleDamage: number;
-  /** 以该角色为主 C 建队后的模拟总伤害 */
   teamTotal: number;
 }
 
 export interface AutoSolveResult extends V1SolveResult {
   candidates: MainCandidateResult[];
-  /** 最终选定的主 C */
   selectedMainBoxIndex: number;
 }
 
 /**
- * v1.3：主 C 不再仅凭单人循环估算拍板，而是「取循环估算前 N 名候选，逐个按定位建队并模拟实测，取队伍总伤害最高」
- * （等价于主 C 与拐的体系匹配度入模；仍然只是估算模型，未含连锁/命中格数/Boss 机制）。
+ * v1.3+：主 C 取循环估算前 N 名候选，逐个按定位建队并模拟实测，取队伍总伤害最高。
  */
 export function solveFiendAutoMain(
   characters: BoxCharacter[],
@@ -704,12 +848,10 @@ export function solveFiendAutoMain(
       const r = solveFiendV1(characters, dataset, { ...cfg, beamWidth: quickBeam, mainDpsBoxIndex: c.boxIndex });
       rows.push({ boxIndex: c.boxIndex, name: c.name, cycleDamage: c.cycleDamage, teamTotal: r.totalDamage });
     } catch {
-      // 该候选无法建队（如无可用拐/输出）则跳过
+      // 忽略无法建队的候选
     }
   }
-  if (rows.length === 0) {
-    throw new Error('没有可用的主 C 候选');
-  }
+  if (rows.length === 0) throw new Error('没有可用的主 C 候选');
   rows.sort((a, b) => b.teamTotal - a.teamTotal || a.name.localeCompare(b.name));
   const best = rows[0]!;
   const final = solveFiendV1(characters, dataset, { ...cfg, mainDpsBoxIndex: best.boxIndex });

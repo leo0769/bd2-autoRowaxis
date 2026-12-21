@@ -3,7 +3,9 @@ import { readFileSync } from 'node:fs';
 import type { DatasetIndex, HuntDataset } from '../../data/types';
 import type { BoxCharacter } from '../../box/types';
 import { buildTeamsV1, buildUnitsV1, capabilities, elementAdvantage, parseSkillEffects } from './model';
-import { solveFiendV1 } from './solver';
+import { solveFiendAutoMain, solveFiendV1 } from './solver';
+import { parseGameKeeRoster } from '../../box/gamekee';
+import { existsSync } from 'node:fs';
 import { defaultHuntConfig } from '../boss';
 
 function loadDataset(): HuntDataset {
@@ -14,13 +16,13 @@ function loadDataset(): HuntDataset {
 function mkChar(
   name: string,
   roleId: number,
-  opts: { phys?: number; magic?: number; critChance?: number; critDamage?: number; elementDamage?: number },
+  opts: { phys?: number; magic?: number; critChance?: number; critDamage?: number; elementDamage?: number; element?: string },
   costumeIds: Array<[number, number?]>,
 ): BoxCharacter {
   return {
     roleId,
     name,
-    element: '火',
+    element: opts.element ?? '火',
     awake: { imprintLevels: [0, 0, 0], isAwake: false },
     costumes: costumeIds.map(([id, level]) => ({
       costumeId: id,
@@ -86,7 +88,7 @@ describe('v1 effects parsing', () => {
 describe('v1 role-based team building', () => {
   const ds = loadDataset();
   const chars: BoxCharacter[] = [
-    mkChar('主C', 9001, { magic: 3000, critChance: 0.5, critDamage: 1.5, elementDamage: 0.5 }, [[4201, 5]]),
+    mkChar('主C', 9001, { magic: 3000, critChance: 0.5, critDamage: 1.5, elementDamage: 0.5, element: '光' }, [[4201, 5]]),
     mkChar('海伦娜', 9002, { magic: 1000 }, [[61001], [61002]]),
     mkChar('黎维塔', 9003, { phys: 1000 }, [[3801, 5]]),
     mkChar('黛安娜', 9004, { magic: 1000 }, [[2401]]),
@@ -119,7 +121,7 @@ describe('v1 multi-team solver', () => {
   const hunt = ds.hunts.find((h) => h.id === 79)!;
   const cfg = defaultHuntConfig(ds, hunt);
   const chars: BoxCharacter[] = [
-    mkChar('主C', 9001, { magic: 3000, critChance: 0.5, critDamage: 1.5, elementDamage: 0.5 }, [[4201, 5]]),
+    mkChar('主C', 9001, { magic: 3000, critChance: 0.5, critDamage: 1.5, elementDamage: 0.5, element: '光' }, [[4201, 5]]),
     mkChar('海伦娜', 9002, { magic: 1000 }, [[61001], [61002]]),
     mkChar('黎维塔', 9003, { phys: 1000 }, [[3801, 5]]),
     mkChar('黛安娜', 9004, { magic: 1000 }, [[2401]]),
@@ -158,7 +160,7 @@ describe('v1 multi-team solver', () => {
     // 主队吃到了垫队留下的易伤/领域：主队首回合输出应显著高于无增益裸伤害（主C单次技能 baseDamage）
     const mainRounds = a.rounds.filter((r) => r.teamRole === 'main');
     const mainDpsAction = mainRounds[0]!.actions.find((x) => x.unitName === '主C' && x.kind === 'skill');
-    const rawBase = 3000 * (1 + 0.5 * 1.5) * (1 + 0.5) * 5; // 面板裸技能伤害
+    const rawBase = 3000 * (1 + 0.5 * 1.5) * (1 + 0.5 + 0.5) * 5; // 面板裸技能伤害（光克暗：属性伤害 50%+克制 50%）
     expect(mainDpsAction?.damage ?? 0).toBeGreaterThan(rawBase);
   });
 });
@@ -268,8 +270,56 @@ describe('v1.2 属性克制（光暗互克 / 水克火克风克水，克制 +50%
     const lightNo = capabilities(light).cycleDamage;
     const lightVsLight = capabilities(light, { enemyElement: 3, spStart: 15, spTurn: 7, spCap: 20 }).cycleDamage;
     expect(darkAdv).toBeGreaterThan(darkNo);
-    // 暗打光：属性伤害 0.5→1.0 的倍率 = (1+1.0)/(1+0.5)
-    expect(darkAdv / darkNo).toBeCloseTo(2.0 / 1.5, 2);
+    // 属性伤害只在克制时生效：暗打光 (1+0.5+0.5)=2.0 倍；光打光不克制、属性伤害不生效 → 1 倍
+    expect(darkAdv / darkNo).toBeCloseTo(2.0, 2);
     expect(lightVsLight).toBeCloseTo(lightNo, 6);
+  });
+});
+
+describe('v1.4 血气 / 出血 / 属性互连', () => {
+  const ds = loadDataset();
+  it('斐杰叛夜解析为血气叠层+直伤随血气放大；禁忌圣诞为吸收型叠层（不放大直伤）', () => {
+    const [fj] = buildUnitsV1(
+      [mkChar('斐杰', 680, { magic: 811, critChance: 0.52, critDamage: 0.68, elementDamage: 0.956, element: '暗' }, [[68001, 0], [68002, 1]])],
+      ds,
+    );
+    const panye = fj!.skills.find((x) => x.costumeId === 68001)!;
+    const jinji = fj!.skills.find((x) => x.costumeId === 68002)!;
+    expect(panye.bloodScale).toBe(true);
+    expect(jinji.bloodScale).toBe(false);
+    expect(panye.effects.buffs).toEqual(
+      expect.arrayContaining([expect.objectContaining({ stat: 'dotAmp', overlapCount: 3, overlapMax: 20 })]),
+    );
+    expect(jinji.effects.buffs).toEqual(
+      expect.arrayContaining([expect.objectContaining({ stat: 'dotAmp', absorb: true, overlapMax: 40 })]),
+    );
+  });
+
+  it('属性伤害只在克制时生效：光属性打光 Boss 不吃 90% 属性伤害，暗属性打光 Boss 吃', () => {
+    const base = { magic: 1000, critChance: 0.2, critDamage: 1, elementDamage: 0.9 };
+    const [light, dark] = buildUnitsV1(
+      [
+        mkChar('光', 9001, { ...base, element: '光' }, [[4202, 5]]),
+        mkChar('暗', 9002, { ...base, element: '暗' }, [[4202, 5]]),
+      ],
+      ds,
+    );
+    const noEnemy = capabilities(light!).cycleDamage;
+    const lightVsLight = capabilities(light!, { enemyElement: 3, rounds: 10, spStart: 15, spTurn: 7, spCap: 20 }).cycleDamage;
+    expect(lightVsLight).toBeCloseTo(noEnemy, 6); // 同属性：属性伤害不生效
+    const darkNo = capabilities(dark!).cycleDamage;
+    const darkVsLight = capabilities(dark!, { enemyElement: 3, rounds: 10, spStart: 15, spTurn: 7, spCap: 20 }).cycleDamage;
+    expect(darkVsLight / darkNo).toBeCloseTo(2.4, 2); // 1+0.9+0.5 = 2.4 倍
+  });
+
+  // 真实 box 回归需本机提供 BD2_BOX_JSON 环境变量（个人 box 不入库）；未提供则跳过
+  const envBox = process.env['BD2_BOX_JSON'] ?? '';
+  it.skipIf(!envBox || !existsSync(envBox))('当期光 Boss（#80）：真实 box 里斐杰主 C 优于伊柯利普斯与神圣悠丝缇亚（回归）', () => {
+    const box = parseGameKeeRoster(readFileSync(envBox, 'utf8'));
+    const hunt = ds.hunts.find((h) => h.id === 80)!;
+    const boss = ds.chars.find((c) => c.id === hunt.bossCharId);
+    const cfg = defaultHuntConfig(ds, hunt);
+    const res = solveFiendAutoMain(box.characters, ds, { ...cfg, beamWidth: 6, enemyElement: boss?.element }, 4); // 10 回合才能体现出血长轴
+    expect(res.mainDpsName).toBe('斐杰');
   });
 });
