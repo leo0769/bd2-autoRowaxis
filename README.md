@@ -1,0 +1,35 @@
+# bd2-autoRowaxis
+
+《棕色尘埃 2》（Brown Dust 2）**按 box 自动排轴**的 PVE 工具 —— 立项仓库。
+
+> 输入你的 box（已拥有服装 / 突破 / 潜能 / 觉醒刻印 / 装备 / 图鉴加成）与目标首领，输出逐回合行动轴、伤害预估与差异解释，可导出、可分享。
+>
+> 当前阶段：**立项 + 生态调研完成**，尚未开始编码。
+
+## 文档
+
+| 文档 | 内容 |
+| --- | --- |
+| [docs/00-charter.md](docs/00-charter.md) | 立项说明：定位、目标用户、范围、成功标准 |
+| [docs/01-landscape.md](docs/01-landscape.md) | 竞品与生态调研：GitHub 项目、棕塵模擬器深度剖析、GameKee 数据能力 |
+| [docs/02-architecture.md](docs/02-architecture.md) | 技术架构、模块划分、求解器思路、测试与风险 |
+| [docs/03-data-sources.md](docs/03-data-sources.md) | 数据源笔记：GameKee 接口、模拟器数据集结构、box / 排轴 JSON schema |
+| [docs/04-roadmap.md](docs/04-roadmap.md) | 分阶段路线图与验收标准 |
+| [docs/05-decisions.md](docs/05-decisions.md) | 决策记录与待决问题 |
+| [CHANGELOG.md](CHANGELOG.md) | 项目进展流水 |
+
+## 结论先行
+
+- GitHub 上没有现成的「读 box → 自动为 PVE 活动排轴」成品。现有项目要么只做排轴不认 box（[Browndust2-battletools](https://github.com/accleracter/Browndust2-battletools)），要么认 box 但只做配队/分装、逐回合流程靠抓攻略（[bd2-assistant](https://github.com/secondt732-source/bd2-assistant)）。
+- [棕塵模擬器](https://bd2-simulator.xcz.app/) 已把 box + 模拟 + 自动配队 + 排轴 + 分享做完，但引擎闭源（签名 wasm）、定位偏 PVP/自动组队；PVE 活动的逐回合排轴、低配 box 过关、可解释对比仍是空档。
+- 数据不用爬 GameKee 图鉴：游戏原始数据表可以做成版本化数据集；GameKee 只承担「玩家练度（box）」这一块（接口待最终确认，见 [docs/03-data-sources.md](docs/03-data-sources.md)）。
+
+## 原则
+
+- 非官方工具，与游戏开发商/发行商无关联。
+- 纯离线计算：不读内存、不注入、不模拟点击、不向游戏发送输入。
+- 仓库内不存放任何登录凭据 / Cookie / Token；所有示例数据使用占位符。
+
+## 许可
+
+待定（TBD）。
