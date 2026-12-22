@@ -18,6 +18,7 @@
 | [docs/05-decisions.md](docs/05-decisions.md) | 决策记录与待决问题 |
 | [docs/06-box-import-guide.md](docs/06-box-import-guide.md) | **Box 导入指南**：GameKee 练度页取 JSON → 导入本工具 |
 | [docs/07-skill-and-mechanics.md](docs/07-skill-and-mechanics.md) | **技能图鉴与机制研究**：194 套服装技能定位、本期魔兽机制、标准轴配合拆解、v1 模型升级清单 |
+| [docs/08-dustweave-analysis.md](docs/08-dustweave-analysis.md) | **Dustweave（织尘）拆解报告**：多账号日常助手+末日之书配装优化器的数值工程对照，与我们的缺口/下一步 |
 | [CHANGELOG.md](CHANGELOG.md) | 项目进展流水 |
 
 ## 快速开始（Box 导入原型）
